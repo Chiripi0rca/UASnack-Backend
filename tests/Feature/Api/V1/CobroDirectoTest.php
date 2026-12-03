@@ -111,9 +111,14 @@ class CobroDirectoTest extends TestCase
                         && $datos['currency'] === 'mxn'                                 // pesos
                         && $datos['metadata']['codigo_pedido'] === 'TA-2451'           // el folio del pedido
                         && ! isset($datos['application_fee_amount'])                   // sin comisión (0 %)
-                        && ! isset($datos['payment_method'])),                         // sin tarjeta guardada
-                    // …y en la cuenta de la tienda.
+                        && ! isset($datos['payment_method'])                           // sin tarjeta guardada
+                        // Stripe ya no acepta payment_method_types: métodos automáticos, sin redirección
+                        && ! isset($datos['payment_method_types'])
+                        && $datos['automatic_payment_methods'] === ['enabled' => true, 'allow_redirects' => 'never']),
+                    // …en la cuenta de la tienda…
                     'acct_tienda',
+                    // …y con la llave de idempotencia del pedido (#75).
+                    "uasnack-pedido-{$this->pedido->id}-cobro",
                 )
                 // En vez de ir a Stripe, regresa esto.
                 ->andReturn(['id' => 'pi_123', 'client_secret' => 'pi_123_secret_abc']);
@@ -150,7 +155,7 @@ class CobroDirectoTest extends TestCase
         $this->mock(CobrosStripe::class, function (MockInterface $stripe) {
             $stripe->shouldReceive('crearIntento')
                 ->once()
-                ->with(Mockery::on(fn (array $datos) => ($datos['application_fee_amount'] ?? null) === 425), 'acct_tienda')
+                ->with(Mockery::on(fn (array $datos) => ($datos['application_fee_amount'] ?? null) === 425), 'acct_tienda', Mockery::any())
                 ->andReturn(['id' => 'pi_123', 'client_secret' => 'pi_123_secret_abc']);
         });
 
@@ -183,7 +188,7 @@ class CobroDirectoTest extends TestCase
             // El cobro debe llevar la COPIA, no la original.
             $stripe->shouldReceive('crearIntento')
                 ->once()
-                ->with(Mockery::on(fn (array $datos) => ($datos['payment_method'] ?? null) === 'pm_copia'), 'acct_tienda')
+                ->with(Mockery::on(fn (array $datos) => ($datos['payment_method'] ?? null) === 'pm_copia'), 'acct_tienda', Mockery::any())
                 ->andReturn(['id' => 'pi_123', 'client_secret' => 'pi_123_secret_abc']);
         });
 

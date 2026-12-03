@@ -55,7 +55,8 @@ class TarjetasStripe
     {
         $intento = $this->llamar(fn (StripeClient $stripe) => $stripe->setupIntents->create([
             'customer' => $idCliente,            // a quién se le guarda la tarjeta
-            'payment_method_types' => ['card'],  // solo tarjetas
+            // Stripe ya no acepta payment_method_types (igual que en el cobro, PagoService::datosDelCobro)
+            'automatic_payment_methods' => ['enabled' => true, 'allow_redirects' => 'never'],
         ]));
 
         return $intento->client_secret;

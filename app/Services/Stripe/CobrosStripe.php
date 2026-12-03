@@ -37,16 +37,17 @@ class CobrosStripe
     // Crea el cobro (PaymentIntent) directo en la cuenta de la tienda.
     //   $datos    → lo que arma PagoService: monto en centavos, moneda, comisión, tarjeta…
     //   $idCuenta → la cuenta de la tienda (acct_…)
+    //   $clave    → llave de idempotencia (#75): si la misma petición se repite (reintento por red,
+    //               doble toque), Stripe regresa el MISMO cobro en vez de crear otro.
     // Regresa:
     //   id            → pi_…, se guarda en pagos.id_payment_intent
     //   client_secret → va a la app para que confirme el cobro con el SDK de Stripe
-    // #75 (Daniel) agrega aquí la llave de idempotencia para que un cobro no se repita.
-    public function crearIntento(array $datos, string $idCuenta): array
+    public function crearIntento(array $datos, string $idCuenta, string $clave): array
     {
-        // Le pide a Stripe crear el cobro en la cuenta de la tienda.
+        // Le pide a Stripe crear el cobro en la cuenta de la tienda, con su llave de idempotencia.
         $intento = $this->llamar(fn (StripeClient $stripe) => $stripe->paymentIntents->create(
             $datos,
-            ['stripe_account' => $idCuenta],
+            ['stripe_account' => $idCuenta, 'idempotency_key' => $clave],
         ));
 
         // Regresa solo lo que se necesita, como arreglo simple (más fácil de simular en las pruebas).

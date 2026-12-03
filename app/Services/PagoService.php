@@ -297,7 +297,9 @@ class PagoService
         }
 
         // 4. Crea el cobro en Stripe y guarda el pago "pendiente" (el webhook de #62 lo confirma).
-        $intento = $this->cobros->crearIntento($datos, $tienda->id_cuenta_stripe);
+        //    La llave (#75) es una por pedido: aunque la llamada se repita, Stripe no crea un segundo
+        //    cobro. Y pagos.id_payment_intent es UNIQUE, así que tampoco se guarda dos veces.
+        $intento = $this->cobros->crearIntento($datos, $tienda->id_cuenta_stripe, $this->claveDelCobro($pedido));
         $this->registrarPago($pedido, $intento['id'], $monto, $comision);
 
         // 5. Lo que necesita la app para confirmar el cobro con el SDK de Stripe.
@@ -353,12 +355,21 @@ class PagoService
     }
 
     // Lo que se le manda a Stripe para crear el cobro.
+    // #75: llave de idempotencia del cobro de un pedido. Va atada al id del pedido (no se repite ni
+    // se reusa), así que un pedido nunca puede tener dos cobros en Stripe.
+    private function claveDelCobro(Pedido $pedido): string
+    {
+        return "uasnack-pedido-{$pedido->id}-cobro";
+    }
+
     private function datosDelCobro(Pedido $pedido, int $centavos, int $comision): array
     {
         $datos = [
             'amount' => $centavos,                // cuánto cobrar, en centavos
             'currency' => self::MONEDA,           // pesos mexicanos
-            'payment_method_types' => ['card'],   // solo tarjeta (§9)
+            // Stripe ya no acepta payment_method_types: los métodos se eligen en el panel de Stripe.
+            // allow_redirects = never deja solo los que se pagan sin salir de la app (tarjeta, Link).
+            'automatic_payment_methods' => ['enabled' => true, 'allow_redirects' => 'never'],
             'metadata' => [                       // datos nuestros: regresan en el webhook (#62)
                 'id_pedido' => (string) $pedido->id,
                 'codigo_pedido' => $pedido->codigo_pedido,
