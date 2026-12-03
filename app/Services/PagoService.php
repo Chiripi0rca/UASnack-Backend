@@ -100,11 +100,15 @@ class PagoService
     // El cobro se busca por id_payment_intent (UNIQUE en pagos): un aviso de un cobro que no es nuestro
     // se ignora. No nos fiamos del todo del aviso: si el monto cobrado no es el del pago, no se toca nada
     // y queda en el log para revisarlo (lo concilia #180).
-    private function cobroConfirmado(array $intento): void
+    // Regresa true si el pago quedó (o ya estaba) pagado. También lo usa reconciliar() (#180).
+    private function cobroConfirmado(array $intento): bool
     {
         $pago = $this->pagoDelIntento($intento);
-        if (! $pago || $pago->estado === EstadoPago::Pagado) {
-            return;
+        if (! $pago) {
+            return false;
+        }
+        if ($pago->estado === EstadoPago::Pagado) {
+            return true;
         }
 
         $cobrado = (int) ($intento['amount_received'] ?? 0);
@@ -113,7 +117,7 @@ class PagoService
                 "Pago {$pago->id}: Stripe avisó un cobro de {$cobrado} centavos y se esperaban {$pago->monto} pesos."
             ));
 
-            return;
+            return false;
         }
 
         $pago->estado = EstadoPago::Pagado;
@@ -123,6 +127,8 @@ class PagoService
         // Se pide aquí y no en el constructor: PedidoService ya recibe a PagoService en el suyo,
         // y pedirse los dos al construirse sería un ciclo.
         app(PedidoService::class)->marcarPagado($pago->pedido);
+
+        return true;
     }
 
     // #62: la tarjeta fue rechazada (payment_intent.payment_failed). El pago queda "fallido" y el pedido
@@ -146,6 +152,67 @@ class PagoService
         $id = $intento['id'] ?? null;
 
         return $id ? Pago::where('id_payment_intent', $id)->lockForUpdate()->first() : null;
+    }
+
+    // #180: le pregunta a Stripe cómo va un cobro y lo atiende igual que si hubiera llegado su aviso.
+    // Sirve para cuando un webhook se perdió (Stripe caído, servidor apagado). Regresa qué encontró:
+    //   pagado     → ya se cobró: el pago queda pagado y el pedido avanza (si seguía pendiente)
+    //   procesando → Stripe lo está cobrando: hay que esperar
+    //   cancelado  → el cobro se canceló en Stripe: el pago queda fallido
+    //   pendiente  → el alumno todavía no paga (o le rechazaron la tarjeta y puede reintentar)
+    //   revisar    → Stripe cobró una cantidad distinta: no se toca y queda en el log
+    public function reconciliar(Pago $pago): string
+    {
+        if ($pago->estado === EstadoPago::Pagado) {
+            return 'pagado';
+        }
+
+        $idCuenta = $pago->pedido?->tienda?->id_cuenta_stripe;
+        if (! $idCuenta) {
+            return 'pendiente';
+        }
+
+        $intento = $this->cobros->consultarIntento($pago->id_payment_intent, $idCuenta);
+
+        return DB::transaction(fn () => match ($intento['status']) {
+            'succeeded' => $this->cobroConfirmado($intento) ? 'pagado' : 'revisar',
+            'processing', 'requires_capture' => 'procesando',
+            'canceled' => $this->marcarCancelado($intento),
+            default => 'pendiente',
+        });
+    }
+
+    // #180: cancela en Stripe el cobro de un pedido que nunca se pagó, para que ya no se pueda pagar.
+    // Regresa false si Stripe ya no deja (se acaba de cobrar): entonces el pedido NO se cancela.
+    public function cancelarCobro(Pago $pago): bool
+    {
+        $idCuenta = $pago->pedido?->tienda?->id_cuenta_stripe;
+        if (! $idCuenta) {
+            return true;
+        }
+
+        if (! $this->cobros->cancelarIntento($pago->id_payment_intent, $idCuenta)) {
+            return false;
+        }
+
+        if ($pago->estado === EstadoPago::Pendiente) {
+            $pago->estado = EstadoPago::Fallido;
+            $pago->save();
+        }
+
+        return true;
+    }
+
+    // Un cobro cancelado en Stripe no se puede pagar: su pago queda fallido.
+    private function marcarCancelado(array $intento): string
+    {
+        $pago = $this->pagoDelIntento($intento);
+        if ($pago && $pago->estado === EstadoPago::Pendiente) {
+            $pago->estado = EstadoPago::Fallido;
+            $pago->save();
+        }
+
+        return 'cancelado';
     }
 
     // #77: true si el evento es nuevo, false si ya estaba anotado.

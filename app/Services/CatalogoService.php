@@ -362,6 +362,32 @@ class CatalogoService
         });
     }
 
+    // #180: regresa al stock lo que apartó un pedido que nunca se pagó. Lo contrario de descontarStock():
+    // un producto que se había agotado por ese pedido vuelve a estar disponible.
+    public function devolverStock(array $lineas): void
+    {
+        $devueltas = $this->cantidadesPorProducto($lineas);
+        ksort($devueltas);
+
+        DB::transaction(function () use ($devueltas) {
+            foreach ($devueltas as $idProducto => $cantidad) {
+                Producto::withoutGlobalScopes()->where('id', $idProducto)->increment('stock_hoy', $cantidad);
+            }
+
+            Producto::withoutGlobalScopes()
+                ->whereIn('id', array_keys($devueltas))
+                ->where('stock_hoy', '>', 0)
+                ->where('estado_producto', EstadoProducto::Agotado->value)
+                ->update(['estado_producto' => EstadoProducto::Disponible->value]);
+
+            // igual que al descontar: caché del catálogo y copia en mongo al día (#165)
+            Producto::withoutGlobalScopes()
+                ->whereIn('id', array_keys($devueltas))
+                ->get()
+                ->each(fn (Producto $producto) => $this->sincronizarMongo($producto));
+        });
+    }
+
     // arma [id_producto => cantidad] a partir del carrito, sumando las líneas del mismo producto
     private function cantidadesPorProducto(array $lineas): array
     {

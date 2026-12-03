@@ -18,7 +18,8 @@ use Illuminate\Support\Facades\DB;
 // ESQUELETO (Sprint 04). Los completa su tarea y cambia SOLO el contenido:
 //   crear → #148 (José Ángel) ✓, con el stock de #192
 //   pedidoPorClave y sinRepetirClave → #74 (Ricardo) ✓
-//   marcarPagado → #62 (Ricardo)
+//   marcarPagado → #62 (Ricardo) ✓
+//   cancelarSinPago → #180 (Ricardo) ✓
 class PedidoService
 {
     // Laravel crea estos servicios y los pasa aquí solo (inyección de dependencias).
@@ -243,6 +244,39 @@ class PedidoService
             // Aquí se emitirá el evento PedidoCambioEstado cuando exista (Reverb y push al alumno).
 
             return $pedido;
+        });
+    }
+
+    // #180: cancela un pedido que nunca se pagó y devuelve lo que apartó: su stock y su cocina.
+    // Lo llama pedidos:limpiar-pendientes, después de cancelar el cobro en Stripe.
+    // Regresa false (sin tocar nada) si el pedido ya no está pendiente: por ejemplo, si el aviso de pago
+    // llegó justo antes. Todo en una transacción: o se devuelve todo, o nada.
+    public function cancelarSinPago(Pedido $pedido): bool
+    {
+        return DB::transaction(function () use ($pedido) {
+            $pedido = Pedido::withoutGlobalScopes()->lockForUpdate()->findOrFail($pedido->id);
+
+            if ($pedido->estado !== EstadoPedido::PendientePago) {
+                return false;
+            }
+
+            $lineas = $pedido->detalle
+                ->map(fn ($linea) => ['id_producto' => $linea->id_producto, 'cantidad' => $linea->cantidad])
+                ->all();
+            if ($lineas !== []) {
+                $this->catalogo->devolverStock($lineas);
+            }
+
+            // Lo que apartó reservar() al crearlo (vacío en "voy saliendo")
+            if ($pedido->reparto_cocina) {
+                $this->capacidad->liberar($pedido->tienda, $pedido->reparto_cocina);
+            }
+
+            $pedido->estado = EstadoPedido::CanceladoSinPago;
+            $pedido->cancelado_en = now();
+            $pedido->save();
+
+            return true;
         });
     }
 

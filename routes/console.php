@@ -2,7 +2,17 @@
 
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Schedule;
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
+
+// Tareas programadas. Las corre el contenedor "scheduler" de docker-compose (php artisan schedule:work).
+// withoutOverlapping: si una corrida tarda más que el intervalo, la siguiente no arranca encima.
+
+// #180: pedidos sin pagar → se cancelan y devuelven stock y cocina
+Schedule::command('pedidos:limpiar-pendientes')->everyMinute()->withoutOverlapping();
+
+// #180: pagos cuyo aviso de Stripe no llegó, y cobros por devolver
+Schedule::command('pagos:reconciliar')->everyFifteenMinutes()->withoutOverlapping();

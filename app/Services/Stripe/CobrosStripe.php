@@ -67,11 +67,52 @@ class CobrosStripe
         return ['id' => $intento->id, 'client_secret' => $intento->client_secret];
     }
 
+    // #180: cómo va un cobro según Stripe, para reconciliar cuando un aviso (webhook) no llegó.
+    // Regresa lo mismo que trae el aviso payment_intent.* en data.object, así PagoService lo atiende igual:
+    //   status          → requires_payment_method | requires_action | processing | succeeded | canceled …
+    //   amount_received → cuánto cobró de verdad, en centavos
+    //   latest_charge   → el cargo (ch_…), si ya hubo
+    public function consultarIntento(string $idIntento, string $idCuenta): array
+    {
+        $intento = $this->llamar(fn (StripeClient $stripe) => $stripe->paymentIntents->retrieve(
+            $idIntento,
+            [],
+            ['stripe_account' => $idCuenta],
+        ));
+
+        return [
+            'id' => $intento->id,
+            'status' => $intento->status,
+            'amount_received' => (int) $intento->amount_received,
+            'latest_charge' => is_string($intento->latest_charge) ? $intento->latest_charge : null,
+        ];
+    }
+
+    // #180: cancela un cobro que el alumno nunca pagó, para que ya no se pueda pagar después de que
+    // su pedido se canceló. Regresa false si Stripe ya no deja cancelarlo (porque ya se cobró o se está
+    // cobrando): en ese caso el pedido NO se cancela y la reconciliación lo da por pagado.
+    public function cancelarIntento(string $idIntento, string $idCuenta): bool
+    {
+        try {
+            $this->llamar(fn (StripeClient $stripe) => $stripe->paymentIntents->cancel(
+                $idIntento,
+                [],
+                ['stripe_account' => $idCuenta],
+            ), noCancelable: true);
+
+            return true;
+        } catch (CobroNoCancelable) {
+            return false;
+        }
+    }
+
     // Hace la llamada a Stripe y convierte cualquier falla en el error del proyecto.
     // Es una copia del llamar() de CuentasStripe y TarjetasStripe: la app recibe los mismos códigos
     // de error venga de donde venga la falla.
     // $llamada es una función que recibe el cliente de Stripe y hace la petición.
-    private function llamar(callable $llamada): mixed
+    // $noCancelable (#180): al cancelar, que Stripe diga "ya no se puede" no es una falla: se avisa con
+    // CobroNoCancelable para que cancelarIntento() regrese false.
+    private function llamar(callable $llamada, bool $noCancelable = false): mixed
     {
         // Lee STRIPE_SECRET del .env (a través de config/services.php).
         $llave = config('services.stripe.secret');
@@ -90,6 +131,11 @@ class CobrosStripe
             // Crea el cliente de Stripe con la llave y ejecuta la llamada que nos pasaron.
             return $llamada(new StripeClient($llave));
         } catch (ApiErrorException $error) {
+            // "payment_intent_unexpected_state": el cobro ya se pagó, se está pagando o ya se canceló
+            if ($noCancelable && $error->getStripeCode() === 'payment_intent_unexpected_state') {
+                throw new CobroNoCancelable();
+            }
+
             // Guarda el detalle técnico en el log del servidor (el alumno no lo ve).
             report($error);
 
@@ -101,4 +147,9 @@ class CobrosStripe
             );
         }
     }
+}
+
+// #180: Stripe ya no deja cancelar el cobro (ya se pagó o se está pagando). Solo se usa dentro de esta clase.
+class CobroNoCancelable extends \RuntimeException
+{
 }

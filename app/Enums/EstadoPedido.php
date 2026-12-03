@@ -16,4 +16,5 @@ enum EstadoPedido: string
     case NoRecogido = 'NO_RECOGIDO';
     case Rechazado = 'RECHAZADO';
     case CanceladoPorUsuario = 'CANCELADO_POR_USUARIO';
+    case CanceladoSinPago = 'CANCELADO_SIN_PAGO';   // nunca se pagó: lo cancela pedidos:limpiar-pendientes (#180)
 }

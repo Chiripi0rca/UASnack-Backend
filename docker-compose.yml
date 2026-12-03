@@ -137,6 +137,28 @@ services:
     networks:
       - uasnack_net
 
+  # Tareas programadas (#180): pedidos:limpiar-pendientes y pagos:reconciliar (routes/console.php)
+  scheduler:
+    build:
+      context: .
+      dockerfile: docker/php/Dockerfile
+      target: development
+    image: uasnack/app:dev
+    container_name: uasnack_scheduler
+    restart: unless-stopped
+    command: php artisan schedule:work
+    working_dir: /var/www/html
+    volumes:
+      - .:/var/www/html:cached
+      - vendor-data:/var/www/html/vendor
+    environment:
+      <<: *app-env
+    depends_on:
+      - app
+      - redis
+    networks:
+      - uasnack_net
+
 networks:
   uasnack_net:
     driver: bridge
