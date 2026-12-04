@@ -107,6 +107,34 @@ class CobrosStripe
         }
     }
 
+    // #73: devuelve el cobro completo a la tarjeta del alumno, en la cuenta de la tienda (cobro directo).
+    //   $idIntento → el cobro original (pi_…)
+    //   $idCuenta  → la cuenta de la tienda (acct_…)
+    //   $clave     → llave de idempotencia: aunque se pida dos veces, Stripe hace un solo reembolso
+    //   $motivo    → requested_by_customer (el alumno canceló) o null (la tienda lo rechazó)
+    //   $conComision → el cobro llevó comisión de plataforma (application_fee_amount)
+    // refund_application_fee: la plataforma también regresa su comisión; si no, la tienda pagaría
+    // la comisión de un pedido que no vendió. Solo se manda si el cobro tuvo comisión: con
+    // UASNACK_COMISION_PCT=0 no la hay y Stripe rechaza el reembolso si se pide devolverla.
+    // Regresa id (re_…) y status: succeeded | pending | requires_action | failed | canceled.
+    public function reembolsar(string $idIntento, string $idCuenta, string $clave, ?string $motivo = null, bool $conComision = true): array
+    {
+        $datos = ['payment_intent' => $idIntento];
+        if ($conComision) {
+            $datos['refund_application_fee'] = true;
+        }
+        if ($motivo) {
+            $datos['reason'] = $motivo;
+        }
+
+        $reembolso = $this->llamar(fn (StripeClient $stripe) => $stripe->refunds->create(
+            $datos,
+            ['stripe_account' => $idCuenta, 'idempotency_key' => $clave],
+        ));
+
+        return ['id' => $reembolso->id, 'status' => $reembolso->status];
+    }
+
     // Hace la llamada a Stripe y convierte cualquier falla en el error del proyecto.
     // Es una copia del llamar() de CuentasStripe y TarjetasStripe: la app recibe los mismos códigos
     // de error venga de donde venga la falla.

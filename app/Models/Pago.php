@@ -30,6 +30,8 @@ class Pago extends Model
         'monto',
         'comision_plataforma',
         'estado',
+        'id_reembolso',     // #73: re_… de Stripe
+        'reembolsado_en',   // #73: cuándo se confirmó la devolución
     ];
 
     // Convierte los valores de la base al tipo correcto al leerlos.
@@ -38,6 +40,7 @@ class Pago extends Model
         'monto' => 'decimal:2',                // siempre con 2 decimales: "85.00"
         'comision_plataforma' => 'decimal:2',
         'creado_en' => 'datetime',             // texto → fecha manejable (Carbon)
+        'reembolsado_en' => 'datetime',
     ];
 
     // Relación: este pago pertenece a un pedido. Uso: $pago->pedido

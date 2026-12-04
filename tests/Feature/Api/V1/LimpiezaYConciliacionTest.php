@@ -207,17 +207,22 @@ class LimpiezaYConciliacionTest extends TestCase
         $this->artisan('pagos:reconciliar')->assertSuccessful();
     }
 
-    // Un pedido que se cobró pero ya no se va a entregar: hay que devolver ese dinero
-    public function test_reconciliar_lista_los_cobros_por_devolver(): void
+    // Un pedido que se cobró pero ya no se va a entregar: #73 devuelve ese dinero
+    public function test_reconciliar_devuelve_los_cobros_por_devolver(): void
     {
         [$pedido, $pago] = $this->pedidoSinPagar(hace: 30);
         $pedido->forceFill(['estado' => EstadoPedido::CanceladoSinPago])->save();
         $pago->forceFill(['estado' => EstadoPago::Pagado])->save();
-        $this->simularStripe(fn (MockInterface $m) => $m->shouldNotReceive('consultarIntento'));
+        $this->simularStripe(fn (MockInterface $m) => [
+            $m->shouldNotReceive('consultarIntento'),
+            $m->shouldReceive('reembolsar')->once()->andReturn(['id' => 're_1', 'status' => 'succeeded']),
+        ]);
 
         $this->artisan('pagos:reconciliar')
-            ->expectsOutputToContain("pedido {$pedido->codigo_pedido} en CANCELADO_SIN_PAGO")
+            ->expectsOutputToContain('devueltos: 1')
             ->assertSuccessful();
+
+        $this->assertSame(EstadoPago::Reembolsado, $pago->fresh()->estado);
     }
 
     // --- Ayudas ---

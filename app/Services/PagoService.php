@@ -21,6 +21,7 @@ use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 //   crearIntento → #61 (Alfredo). #75 (Daniel) agrega que un cobro no se repita.
 //   metodosDe, crearSetupIntent, eliminarMetodo → #65 y #188 (Alfredo)
 //   historialDe → #69 (Alfredo)
+//   reembolsar → #73 (Ricardo) ✓
 //
 // Por ahora regresan DATOS DE EJEMPLO para que #148 y las pantallas no tengan que esperar a Stripe.
 // stripe/stripe-php lo instala #176 (José Ángel).
@@ -91,6 +92,11 @@ class PagoService
                 'account.updated' => $this->cuentaActualizada($evento['account'] ?? $evento['data']['object']['id'] ?? null),
                 'payment_intent.succeeded' => $this->cobroConfirmado($evento['data']['object'] ?? []),
                 'payment_intent.payment_failed' => $this->cobroFallido($evento['data']['object'] ?? []),
+                // #73: Stripe confirma que devolvió el dinero
+                'charge.refunded' => $this->cobroReembolsado($evento['data']['object']['payment_intent'] ?? null),
+                'refund.updated' => ($evento['data']['object']['status'] ?? null) === 'succeeded'
+                    ? $this->cobroReembolsado($evento['data']['object']['payment_intent'] ?? null)
+                    : null,
                 default => null,
             };
         });
@@ -180,6 +186,71 @@ class PagoService
             'canceled' => $this->marcarCancelado($intento),
             default => 'pendiente',
         });
+    }
+
+    // #73 (HU-10): devuelve a la tarjeta del alumno el cobro de un pedido que ya no se va a entregar:
+    // lo cancela el alumno (#94) o lo rechaza la tienda (#114). Sin intervención de nadie.
+    //   - Solo se devuelve un pago "pagado". Sin pago cobrado no hay nada que devolver: regresa false.
+    //   - Ya pedido antes (tiene id_reembolso): no se pide otro, regresa true.
+    //   - La llave de idempotencia es una por pedido: aunque dos procesos lo pidan a la vez, Stripe
+    //     hace un solo reembolso.
+    // Si Stripe lo confirma al momento (lo normal con tarjeta), el pago queda "reembolsado" aquí mismo;
+    // si queda pendiente, lo termina el aviso charge.refunded (manejarWebhook).
+    // Si Stripe falla lanza ErrorNegocio (502). Quien lo llama decide: el pedido ya quedó cancelado o
+    // rechazado y pagos:reconciliar lo vuelve a intentar cada 15 minutos hasta que pase.
+    public function reembolsar(Pedido $pedido, ?string $motivo = null): bool
+    {
+        $pago = $pedido->pagos()
+            ->whereIn('estado', [EstadoPago::Pagado->value, EstadoPago::Reembolsado->value])
+            ->latest('id')
+            ->first();
+
+        if (! $pago) {
+            return false;
+        }
+        if ($pago->estado === EstadoPago::Reembolsado || $pago->id_reembolso) {
+            return true;
+        }
+
+        $idCuenta = $pedido->tienda?->id_cuenta_stripe;
+        if (! $idCuenta) {
+            throw new ErrorNegocio('TIENDA_SIN_PAGOS', 'La tienda no tiene cuenta de pagos para devolver el cobro.', 409);
+        }
+
+        $reembolso = $this->cobros->reembolsar(
+            $pago->id_payment_intent,
+            $idCuenta,
+            "uasnack-pedido-{$pedido->id}-reembolso",
+            $motivo,
+            (float) $pago->comision_plataforma > 0,
+        );
+
+        if (in_array($reembolso['status'], ['failed', 'canceled'], true)) {
+            report(new \RuntimeException("Pedido {$pedido->codigo_pedido}: Stripe no pudo devolver el cobro ({$reembolso['status']})."));
+
+            return false;
+        }
+
+        $pago->id_reembolso = $reembolso['id'];
+        if ($reembolso['status'] === 'succeeded') {
+            $pago->estado = EstadoPago::Reembolsado;
+            $pago->reembolsado_en = now();
+        }
+        $pago->save();
+
+        return true;
+    }
+
+    // #73: aviso de Stripe de que el dinero ya se devolvió. Idempotente: si ya estaba reembolsado no cambia nada.
+    private function cobroReembolsado(?string $idIntento): void
+    {
+        $pago = $idIntento ? $this->pagoDelIntento(['id' => $idIntento]) : null;
+
+        if ($pago && $pago->estado !== EstadoPago::Reembolsado) {
+            $pago->estado = EstadoPago::Reembolsado;
+            $pago->reembolsado_en = now();
+            $pago->save();
+        }
     }
 
     // #180: cancela en Stripe el cobro de un pedido que nunca se pagó, para que ya no se pueda pagar.
