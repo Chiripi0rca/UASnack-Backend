@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\EstadoPedido;
+use App\Events\PedidoCambioEstado;
 use App\Exceptions\ErrorNegocio;
 use App\Models\Pedido;
 use App\Models\Producto;
@@ -20,6 +21,8 @@ use Illuminate\Support\Facades\DB;
 //   pedidoPorClave y sinRepetirClave → #74 (Ricardo) ✓
 //   marcarPagado → #62 (Ricardo) ✓
 //   cancelarSinPago → #180 (Ricardo) ✓
+// Sprint 05:
+//   avisarCambio → #78 (José Ángel) ✓ cada cambio de estado sale por Reverb
 class PedidoService
 {
     // Laravel crea estos servicios y los pasa aquí solo (inyección de dependencias).
@@ -240,8 +243,7 @@ class PedidoService
                 ? EstadoPedido::EnEspera
                 : EstadoPedido::Pagado;
             $pedido->save();
-
-            // Aquí se emitirá el evento PedidoCambioEstado cuando exista (Reverb y push al alumno).
+            $this->avisarCambio($pedido);
 
             return $pedido;
         });
@@ -312,10 +314,16 @@ class PedidoService
             // Si la cocina se destraba, el estimado que vea después solo puede bajar.
             $pedido->tiempo_estimado_min = $espera['max'];
             $pedido->save();
-
-            // Aquí se emitirá el evento PedidoCambioEstado cuando exista (Reverb y push).
+            $this->avisarCambio($pedido);
 
             return $pedido;
         });
+    }
+
+    // #78: avisa por Reverb que el pedido cambió de estado (canal pedido.{codigo}).
+    // Se llama dentro de la transacción, pero el evento sale hasta que se guarda (ShouldDispatchAfterCommit).
+    private function avisarCambio(Pedido $pedido): void
+    {
+        PedidoCambioEstado::dispatch($pedido);
     }
 }
