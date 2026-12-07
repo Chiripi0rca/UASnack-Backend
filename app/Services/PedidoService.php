@@ -9,6 +9,7 @@ use App\Models\Pedido;
 use App\Models\Producto;
 use App\Models\Tienda;
 use App\Models\Usuario;
+use App\Services\Notificaciones\Plantillas;
 use Closure;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
@@ -23,16 +24,19 @@ use Illuminate\Support\Facades\DB;
 //   cancelarSinPago → #180 (Ricardo) ✓
 // Sprint 05:
 //   avisarCambio → #78 (José Ángel) ✓ cada cambio de estado sale por Reverb
+//   aceptar, preparar → #111 (José Ángel) ✓
 class PedidoService
 {
     // Laravel crea estos servicios y los pasa aquí solo (inyección de dependencias).
     //   $capacidad → franjas, cupo de cocina y tiempo de espera
     //   $catalogo  → stock y total calculado en el servidor
     //   $pagos     → el cobro: PedidoService nunca toca la API de Stripe
+    //   $avisos    → push o correo al alumno en cada cambio (#83)
     public function __construct(
         private CapacidadService $capacidad,
         private CatalogoService $catalogo,
         private PagoService $pagos,
+        private NotificacionService $avisos,
     ) {
     }
 
@@ -318,6 +322,63 @@ class PedidoService
 
             return $pedido;
         });
+    }
+
+    // #111 (HU-21): la tienda acepta un pedido nuevo de su cola. PAGADO → ACEPTADO.
+    // Desde aquí el alumno ya no puede cancelarlo sin penalización (HU-16).
+    public function aceptar(Pedido $pedido): Pedido
+    {
+        $pedido = $this->transicion($pedido, [EstadoPedido::Pagado], EstadoPedido::Aceptado, function (Pedido $p) {
+            $p->aceptado_en = now();
+        });
+        $this->avisarAlAlumno($pedido, Plantillas::PEDIDO_ACEPTADO);
+
+        return $pedido;
+    }
+
+    // #111 (HU-21): la tienda empieza a prepararlo. ACEPTADO → EN_PREPARACION.
+    public function preparar(Pedido $pedido): Pedido
+    {
+        $pedido = $this->transicion($pedido, [EstadoPedido::Aceptado], EstadoPedido::EnPreparacion);
+        $this->avisarAlAlumno($pedido, Plantillas::PEDIDO_EN_PREPARACION);
+
+        return $pedido;
+    }
+
+    // #111: un paso de la máquina de estados (§6). Bloquea el pedido, revisa que esté en uno de los
+    // estados $desde, lo pasa a $hacia ($ademas sella las horas) y avisa por Reverb.
+    // Si ya no está en $desde (otra pestaña del panel lo movió, o se canceló) responde 409 y no cambia nada.
+    private function transicion(Pedido $pedido, array $desde, EstadoPedido $hacia, ?Closure $ademas = null): Pedido
+    {
+        return DB::transaction(function () use ($pedido, $desde, $hacia, $ademas) {
+            $pedido = Pedido::withoutGlobalScopes()->lockForUpdate()->findOrFail($pedido->id);
+
+            if (! in_array($pedido->estado, $desde, true)) {
+                throw new ErrorNegocio(
+                    'ESTADO_NO_PERMITIDO',
+                    "El pedido está en {$pedido->estado->value} y no puede pasar a {$hacia->value}.",
+                    409,
+                );
+            }
+
+            $pedido->estado = $hacia;
+            if ($ademas) {
+                $ademas($pedido);
+            }
+            $pedido->save();
+            $this->avisarCambio($pedido);
+
+            return $pedido;
+        });
+    }
+
+    // #111: push (o correo) al alumno con el folio y la tienda. Sale de la cola: no detiene a la tienda.
+    private function avisarAlAlumno(Pedido $pedido, string $plantilla, array $extra = []): void
+    {
+        $this->avisos->notificar($pedido->usuario, $plantilla, [
+            'codigo_pedido' => $pedido->codigo_pedido,
+            'tienda' => $pedido->tienda->nombre,
+        ] + $extra);
     }
 
     // #78: avisa por Reverb que el pedido cambió de estado (canal pedido.{codigo}).
