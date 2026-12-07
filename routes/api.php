@@ -105,6 +105,9 @@ Route::middleware(['auth:sanctum', 'correo.verificado'])->group(function () {
     // "idempotencia" (#74) exige el header con un UUID y lo deja en $request->attributes->get('clave_idempotencia').
     Route::post('/pedidos', [PedidoController::class, 'crear'])
         ->middleware(['idempotencia', 'throttle:10,1']);
+
+    // #79 (César): GET /pedidos/{codigo}, el pedido para la pantalla de Seguimiento (HU-12).
+    Route::get('/pedidos/{codigo}', [PedidoController::class, 'mostrar']);
 });
 
 

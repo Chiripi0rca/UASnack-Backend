@@ -5,6 +5,9 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\CrearPedidoRequest;
 use App\Http\Resources\PedidoResource;
+use App\Http\Resources\SeguimientoPedidoResource;
+use App\Models\Pedido;
+use Illuminate\Http\Request;
 use App\Services\PedidoService;
 use Illuminate\Http\JsonResponse;
 
@@ -32,5 +35,23 @@ class PedidoController extends Controller
         );
 
         return response()->json(['datos' => new PedidoResource($pedido)], $pedido->wasRecentlyCreated ? 201 : 200);
+    }
+
+    // #79 (HU-12): GET /pedidos/{codigo}. El pedido para la pantalla de Seguimiento.
+    // Al abrir la pantalla, y cada vez que llega un aviso por el canal pedido.{codigo} (#78) o se
+    // recupera la conexión, la app lo vuelve a pedir: así siempre muestra el estado real.
+    // Un pedido ajeno responde 404, igual que uno que no existe (§13.1).
+    public function mostrar(Request $request, string $codigo): JsonResponse
+    {
+        return response()->json(['datos' => new SeguimientoPedidoResource($this->pedidoDelAlumno($request, $codigo))]);
+    }
+
+    // El pedido con ese folio, solo si es del alumno que pregunta.
+    private function pedidoDelAlumno(Request $request, string $codigo): Pedido
+    {
+        return Pedido::where('codigo_pedido', $codigo)
+            ->where('id_usuario', $request->user()->id)
+            ->with(['tienda', 'pagos', 'detalle.producto' => fn ($consulta) => $consulta->withoutGlobalScopes()])
+            ->firstOrFail();
     }
 }
