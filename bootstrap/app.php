@@ -23,9 +23,15 @@ return Application::configure(basePath: dirname(__DIR__))
         api: __DIR__.'/../routes/api.php',
         apiPrefix: 'api/v1',
         commands: __DIR__.'/../routes/console.php',
-        channels: __DIR__.'/../routes/channels.php',
         health: '/up',
     )
+    // #78: canales privados de Reverb (routes/channels.php). La autorización vive en
+    // POST /api/v1/broadcasting/auth y pide el mismo token de Sanctum que el resto de la API:
+    // así la usan igual el panel (Echo) y la app de Android (pusher-java-client).
+    ->withBroadcasting(__DIR__.'/../routes/channels.php', [
+        'prefix' => 'api/v1',
+        'middleware' => ['api', 'auth:sanctum'],
+    ])
     ->withMiddleware(function (Middleware $middleware): void {
         // Alias para usarlo en las rutas como ->middleware('correo.verificado').
         // Siempre después de auth:sanctum, porque necesita saber quién es el usuario.

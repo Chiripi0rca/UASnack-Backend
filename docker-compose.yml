@@ -15,6 +15,12 @@ x-app-env: &app-env
   CACHE_STORE: redis
   SESSION_DRIVER: ${SESSION_DRIVER}
   QUEUE_CONNECTION: redis
+  # #78: Laravel le manda los eventos a Reverb por la red interna de Docker.
+  # Los clientes (panel y Android) se conectan por el puerto publicado, no por este host.
+  BROADCAST_CONNECTION: reverb
+  REVERB_HOST: reverb
+  REVERB_PORT: 8080
+  REVERB_SCHEME: http
 
 services:
   app:
@@ -148,6 +154,30 @@ services:
     restart: unless-stopped
     command: php artisan schedule:work
     working_dir: /var/www/html
+    volumes:
+      - .:/var/www/html:cached
+      - vendor-data:/var/www/html/vendor
+    environment:
+      <<: *app-env
+    depends_on:
+      - app
+      - redis
+    networks:
+      - uasnack_net
+
+  # #78: servidor de WebSocket (Laravel Reverb). Panel: ws://localhost:8080; emulador: ws://10.0.2.2:8080.
+  reverb:
+    build:
+      context: .
+      dockerfile: docker/php/Dockerfile
+      target: development
+    image: uasnack/app:dev
+    container_name: uasnack_reverb
+    restart: unless-stopped
+    command: php artisan reverb:start --host=0.0.0.0 --port=8080
+    working_dir: /var/www/html
+    ports:
+      - "${REVERB_FORWARD_PORT:-8080}:8080"
     volumes:
       - .:/var/www/html:cached
       - vendor-data:/var/www/html/vendor
