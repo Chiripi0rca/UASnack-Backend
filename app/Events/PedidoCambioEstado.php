@@ -15,6 +15,7 @@ use Illuminate\Queue\SerializesModels;
 //   - ShouldBroadcast: se manda desde la cola (contenedor "queue"); si Reverb tarda, el pedido no espera.
 //   - ShouldDispatchAfterCommit: sale solo cuando la transacción del pedido ya se guardó. Si se
 //     deshace, nadie recibe un estado que nunca existió.
+// #110: también va al canal de la tienda, para que la Cola de pedidos del panel se actualice sola.
 // El mensaje lleva solo el estado. Al recibirlo, el cliente vuelve a pedir GET /pedidos/{codigo}
 // (#79): así, si se perdió un mensaje (sin señal), el estado correcto llega igual al reconectar.
 class PedidoCambioEstado implements ShouldBroadcast, ShouldDispatchAfterCommit
@@ -25,11 +26,14 @@ class PedidoCambioEstado implements ShouldBroadcast, ShouldDispatchAfterCommit
     {
     }
 
-    // Canal privado del pedido: solo el alumno dueño y su tienda (routes/channels.php)
+    // Dos canales privados (routes/channels.php):
+    //   pedido.{codigo}      → el alumno dueño y su tienda (#78, pantalla de Seguimiento)
+    //   tienda.{id}.pedidos  → el encargado de la tienda (#110, Cola de pedidos del panel)
     public function broadcastOn(): array
     {
         return [
             new PrivateChannel("pedido.{$this->pedido->codigo_pedido}"),
+            new PrivateChannel("tienda.{$this->pedido->id_tienda}.pedidos"),
         ];
     }
 

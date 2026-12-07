@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Pedido;
+use App\Models\Tienda;
 use App\Models\Usuario;
 use Illuminate\Support\Facades\Broadcast;
 
@@ -21,4 +22,10 @@ Broadcast::channel('pedido.{codigo}', function (Usuario $usuario, string $codigo
 
     return $pedido !== null
         && ($pedido->id_usuario === $usuario->id || $pedido->tienda?->id_dueno === $usuario->id);
+});
+
+// #110 (HU-21): la cola de pedidos de una tienda, en vivo. Solo la escucha el encargado de esa tienda.
+// Llegan los pedidos nuevos (al pagarse) y cada cambio de estado, sin recargar el panel.
+Broadcast::channel('tienda.{idTienda}.pedidos', function (Usuario $usuario, int $idTienda) {
+    return Tienda::whereKey($idTienda)->where('id_dueno', $usuario->id)->exists();
 });
