@@ -7,11 +7,13 @@ use App\Http\Requests\CambiarPasswordRequest;
 use App\Http\Requests\LoginRequest;
 use App\Http\Requests\OlvidePasswordRequest;
 use App\Http\Requests\ReenviarCodigoRequest;
+use App\Http\Requests\RegistrarDispositivoRequest;
 use App\Http\Requests\RegistrarUsuarioRequest;
 use App\Http\Requests\RestablecerPasswordRequest;
 use App\Http\Requests\VerificarCorreoRequest;
 use App\Http\Resources\UsuarioResource;
 use App\Services\AuthService;
+use App\Services\NotificacionService;
 use App\Services\RecuperacionPasswordService;
 use App\Services\VerificacionCorreoService;
 use Illuminate\Http\JsonResponse;
@@ -27,6 +29,7 @@ class AuthController extends Controller
         private AuthService $auth,
         private VerificacionCorreoService $verificacion,
         private RecuperacionPasswordService $recuperacion,
+        private NotificacionService $notificaciones,
     ) {
     }
 
@@ -82,6 +85,16 @@ class AuthController extends Controller
         return response()->json([
             'usuario' => new PerfilResource($usuario),
         ]);
+    }
+
+    // #84 (HU-13): POST /auth/dispositivos. La app lo llama al iniciar sesión (y cuando FCM le cambia
+    // el token) para que el aviso de "pedido listo" le llegue como push. Responde 204.
+    public function registrarDispositivo(RegistrarDispositivoRequest $request): Response
+    {
+        $datos = $request->validated();
+        $this->notificaciones->registrarToken($request->user(), $datos['token'], $datos['plataforma']);
+
+        return response()->noContent();
     }
 
     // HU-33 · Paso 1: manda el código. 204 exista o no el correo (CA-02).

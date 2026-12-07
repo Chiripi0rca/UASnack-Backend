@@ -34,6 +34,10 @@ Route::post('/auth/login', [AuthController::class, 'login'])
 Route::post('/auth/logout', [AuthController::class, 'logout'])
     ->middleware('auth:sanctum');
 
+// #84 (HU-13): registra el token de FCM del dispositivo para mandarle push. Responde 204.
+Route::post('/auth/dispositivos', [AuthController::class, 'registrarDispositivo'])
+    ->middleware(['auth:sanctum', 'throttle:20,1']);
+
 // Verificar correo.
 Route::post('/auth/verificar', [AuthController::class, 'verificar'])
     ->middleware('throttle:10,1');
