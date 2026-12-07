@@ -28,6 +28,13 @@ return [
         'region' => env('AWS_DEFAULT_REGION', 'us-east-1'),
     ],
 
+    // #83: Firebase Cloud Messaging (push). credentials = ruta al .json de la cuenta de servicio;
+    // ese archivo nunca va en git. Sin estos dos valores no hay push y el aviso se manda por correo.
+    'fcm' => [
+        'project_id' => env('FCM_PROJECT_ID'),
+        'credentials' => env('FCM_CREDENTIALS'),
+    ],
+
     'stripe' => [
         'key' => env('STRIPE_KEY'),                      // publishable: también va a la PWA y a Android
         'secret' => env('STRIPE_SECRET'),
