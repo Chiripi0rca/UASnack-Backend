@@ -88,4 +88,13 @@ class Pedido extends Model
     {
         return $this->hasMany(Pago::class, 'id_pedido');
     }
+
+    // #79 (HU-16): el alumno puede cancelar sin penalización mientras la tienda no acepta su pedido.
+    // Ya pagado (PAGADO, o EN_ESPERA en "voy saliendo"); en ACEPTADO o después, ya no.
+    public const ESTADOS_CANCELABLES = [EstadoPedido::Pagado, EstadoPedido::EnEspera];
+
+    public function sePuedeCancelar(): bool
+    {
+        return in_array($this->estado, self::ESTADOS_CANCELABLES, true);
+    }
 }
