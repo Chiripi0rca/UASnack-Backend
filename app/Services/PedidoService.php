@@ -28,6 +28,7 @@ use Illuminate\Support\Facades\DB;
 //   aceptar, preparar → #111 (José Ángel) ✓
 //   marcarListo → #82 (César) ✓
 //   rechazar → #114 (José Ángel) ✓
+//   cancelarPorUsuario → #94 (Ricardo) ✓
 class PedidoService
 {
     // Laravel crea estos servicios y los pasa aquí solo (inyección de dependencias).
@@ -366,6 +367,30 @@ class PedidoService
 
         $this->devolverDinero($pedido);
         $this->avisarAlAlumno($pedido, Plantillas::PEDIDO_RECHAZADO);
+
+        return $pedido;
+    }
+
+    // #94 (HU-16): el alumno cancela antes de que la tienda acepte, sin penalización.
+    // PAGADO o EN_ESPERA → CANCELADO_POR_USUARIO. Ya aceptado no se puede (409 NO_CANCELABLE).
+    // Igual que el rechazo: devuelve stock y cocina en la transacción y luego el 100 % a su tarjeta (HU-10).
+    // Que el pedido sea suyo lo revisa el controlador (#95), no este método.
+    public function cancelarPorUsuario(Pedido $pedido): Pedido
+    {
+        try {
+            $pedido = $this->transicion($pedido, Pedido::ESTADOS_CANCELABLES, EstadoPedido::CanceladoPorUsuario, function (Pedido $p) {
+                $this->devolverLoApartado($p);
+                $p->cancelado_en = now();
+            });
+        } catch (ErrorNegocio $error) {
+            if ($error->codigo !== 'ESTADO_NO_PERMITIDO') {
+                throw $error;
+            }
+            throw new ErrorNegocio('NO_CANCELABLE', 'La tienda ya tomó tu pedido; ya no se puede cancelar.', 409);
+        }
+
+        $this->devolverDinero($pedido, 'requested_by_customer');
+        $this->avisarAlAlumno($pedido, Plantillas::PEDIDO_CANCELADO);
 
         return $pedido;
     }
