@@ -97,4 +97,10 @@ class Pedido extends Model
     {
         return in_array($this->estado, self::ESTADOS_CANCELABLES, true);
     }
+
+    // #114 (HU-22): motivos de rechazo, lista cerrada (§6.4). Alimentan reportes de qué se agota y a qué hora.
+    public const MOTIVOS_RECHAZO = ['sin_insumos', 'cierre_anticipado', 'no_alcanza_hora'];
+
+    // #114: la tienda puede rechazar mientras no empiece a prepararlo (EN_PREPARACION o después, ya no).
+    public const ESTADOS_RECHAZABLES = [EstadoPedido::Pagado, EstadoPedido::EnEspera, EstadoPedido::Aceptado];
 }

@@ -27,6 +27,7 @@ use Illuminate\Support\Facades\DB;
 //   avisarCambio → #78 (José Ángel) ✓ cada cambio de estado sale por Reverb
 //   aceptar, preparar → #111 (José Ángel) ✓
 //   marcarListo → #82 (César) ✓
+//   rechazar → #114 (José Ángel) ✓
 class PedidoService
 {
     // Laravel crea estos servicios y los pasa aquí solo (inyección de dependencias).
@@ -268,17 +269,7 @@ class PedidoService
                 return false;
             }
 
-            $lineas = $pedido->detalle
-                ->map(fn ($linea) => ['id_producto' => $linea->id_producto, 'cantidad' => $linea->cantidad])
-                ->all();
-            if ($lineas !== []) {
-                $this->catalogo->devolverStock($lineas);
-            }
-
-            // Lo que apartó reservar() al crearlo (vacío en "voy saliendo")
-            if ($pedido->reparto_cocina) {
-                $this->capacidad->liberar($pedido->tienda, $pedido->reparto_cocina);
-            }
+            $this->devolverLoApartado($pedido);
 
             $pedido->estado = EstadoPedido::CanceladoSinPago;
             $pedido->cancelado_en = now();
@@ -356,6 +347,55 @@ class PedidoService
             $p->listo_en = now();
             PedidoListo::dispatch($p);
         });
+    }
+
+    // #114 (HU-22): la tienda no puede tomar el pedido. Pide un motivo de la lista cerrada (§6.4).
+    // PAGADO, EN_ESPERA o ACEPTADO → RECHAZADO. Ya en preparación no se puede (CA-03): 409.
+    // En la misma transacción devuelve el stock y libera la cocina; ya guardado, devuelve el dinero (CA-02).
+    public function rechazar(Pedido $pedido, string $motivo): Pedido
+    {
+        if (! in_array($motivo, Pedido::MOTIVOS_RECHAZO, true)) {
+            throw new ErrorNegocio('MOTIVO_INVALIDO', 'Elige un motivo de la lista.', 422);
+        }
+
+        $pedido = $this->transicion($pedido, Pedido::ESTADOS_RECHAZABLES, EstadoPedido::Rechazado, function (Pedido $p) use ($motivo) {
+            $this->devolverLoApartado($p);
+            $p->motivo_rechazo = $motivo;
+            $p->cancelado_en = now();
+        });
+
+        $this->devolverDinero($pedido);
+        $this->avisarAlAlumno($pedido, Plantillas::PEDIDO_RECHAZADO);
+
+        return $pedido;
+    }
+
+    // #114: lo que el pedido apartó al crearse regresa: el stock de cada producto y su tiempo de cocina.
+    // Va dentro de la transacción de quien lo llama (cancelar o rechazar).
+    private function devolverLoApartado(Pedido $pedido): void
+    {
+        $lineas = $pedido->detalle
+            ->map(fn ($linea) => ['id_producto' => $linea->id_producto, 'cantidad' => $linea->cantidad])
+            ->all();
+        if ($lineas !== []) {
+            $this->catalogo->devolverStock($lineas);
+        }
+
+        // Lo que apartó reservar() al crearlo (vacío en "voy saliendo")
+        if ($pedido->reparto_cocina) {
+            $this->capacidad->liberar($pedido->tienda, $pedido->reparto_cocina);
+        }
+    }
+
+    // #114: reembolso del pedido (#73), ya fuera de la transacción. Si Stripe falla, el pedido ya quedó
+    // rechazado o cancelado y pagos:reconciliar vuelve a intentar la devolución cada 15 minutos.
+    private function devolverDinero(Pedido $pedido, ?string $motivo = null): void
+    {
+        try {
+            $this->pagos->reembolsar($pedido, $motivo);
+        } catch (ErrorNegocio $error) {
+            report($error);
+        }
     }
 
     // #111: un paso de la máquina de estados (§6). Bloquea el pedido, revisa que esté en uno de los
