@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Enums\EstadoPedido;
 use App\Events\PedidoCambioEstado;
+use App\Events\PedidoListo;
 use App\Exceptions\ErrorNegocio;
 use App\Models\Pedido;
 use App\Models\Producto;
@@ -25,6 +26,7 @@ use Illuminate\Support\Facades\DB;
 // Sprint 05:
 //   avisarCambio → #78 (José Ángel) ✓ cada cambio de estado sale por Reverb
 //   aceptar, preparar → #111 (José Ángel) ✓
+//   marcarListo → #82 (César) ✓
 class PedidoService
 {
     // Laravel crea estos servicios y los pasa aquí solo (inyección de dependencias).
@@ -343,6 +345,17 @@ class PedidoService
         $this->avisarAlAlumno($pedido, Plantillas::PEDIDO_EN_PREPARACION);
 
         return $pedido;
+    }
+
+    // #82 (HU-13): el pedido ya está hecho. EN_PREPARACION → LISTO.
+    // Sella listo_en: desde ahí corren los minutos que tiene el alumno para recogerlo (§8 E, 15 por omisión).
+    // PedidoListo dispara el push "Tu pedido está listo" con el folio y la tienda.
+    public function marcarListo(Pedido $pedido): Pedido
+    {
+        return $this->transicion($pedido, [EstadoPedido::EnPreparacion], EstadoPedido::Listo, function (Pedido $p) {
+            $p->listo_en = now();
+            PedidoListo::dispatch($p);
+        });
     }
 
     // #111: un paso de la máquina de estados (§6). Bloquea el pedido, revisa que esté en uno de los
