@@ -46,6 +46,16 @@ class PedidoController extends Controller
         return response()->json(['datos' => new SeguimientoPedidoResource($this->pedidoDelAlumno($request, $codigo))]);
     }
 
+    // #95 (HU-16): POST /pedidos/{codigo}/cancelar. Cancela sin penalización mientras la tienda no lo
+    // acepta y devuelve el dinero a la tarjeta. Responde el pedido ya cancelado (misma forma que GET).
+    // Ya aceptado: 409 NO_CANCELABLE. Ajeno: 404.
+    public function cancelar(Request $request, string $codigo): JsonResponse
+    {
+        $this->pedidos->cancelarPorUsuario($this->pedidoDelAlumno($request, $codigo));
+
+        return $this->mostrar($request, $codigo);
+    }
+
     // El pedido con ese folio, solo si es del alumno que pregunta.
     private function pedidoDelAlumno(Request $request, string $codigo): Pedido
     {
