@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\CapacidadController;
 use App\Http\Controllers\Api\V1\CatalogoController;
+use App\Http\Controllers\Api\V1\ColaPedidosController;
 use App\Http\Controllers\Api\V1\FacultadController;
 use App\Http\Controllers\Api\V1\EsperaController;
 use App\Http\Controllers\Api\V1\FranjaController;
@@ -170,6 +171,13 @@ Route::prefix('tienda')
         Route::post('/pagos/onboarding', [PagoController::class, 'onboarding'])
             ->middleware('throttle:10,1');
         Route::get('/pagos/estado', [PagoController::class, 'estadoCuenta']);
+
+        // #112 (Ricardo): Cola de pedidos (HU-21) y rechazo con motivo (HU-22).
+        Route::get('/pedidos', [ColaPedidosController::class, 'index']);
+        Route::post('/pedidos/{codigo}/aceptar', [ColaPedidosController::class, 'aceptar']);
+        Route::post('/pedidos/{codigo}/preparar', [ColaPedidosController::class, 'preparar']);
+        Route::post('/pedidos/{codigo}/listo', [ColaPedidosController::class, 'listo']);
+        Route::post('/pedidos/{codigo}/rechazar', [ColaPedidosController::class, 'rechazar']);
     });
 
 
