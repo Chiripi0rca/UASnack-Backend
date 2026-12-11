@@ -6,7 +6,10 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\CrearPedidoRequest;
 use App\Http\Resources\PedidoResource;
 use App\Http\Resources\SeguimientoPedidoResource;
+use App\Enums\EstadoPedido;
+use App\Exceptions\ErrorNegocio;
 use App\Models\Pedido;
+use App\Services\CodigoRetiroService;
 use Illuminate\Http\Request;
 use App\Services\PedidoService;
 use Illuminate\Http\JsonResponse;
@@ -54,6 +57,31 @@ class PedidoController extends Controller
         $this->pedidos->cancelarPorUsuario($this->pedidoDelAlumno($request, $codigo));
 
         return $this->mostrar($request, $codigo);
+    }
+
+    // #87 (HU-14): GET /pedidos/{codigo}/retiro. El código para recoger: PIN, QR y hasta cuándo vale.
+    // Solo con el pedido LISTO y dentro de su ventana (§6.2): antes no hay nada que recoger, y ya
+    // entregado o vencido el código deja de servir (CA-02): 409 CODIGO_NO_DISPONIBLE.
+    // El token del QR vale pocos minutos (#86); la app vuelve a llamar aquí cuando le falta poco.
+    // Ajeno: 404 (CA-01, el código solo es del dueño del pedido).
+    public function retiro(Request $request, string $codigo, CodigoRetiroService $codigos): JsonResponse
+    {
+        $pedido = $this->pedidoDelAlumno($request, $codigo);
+
+        if ($pedido->estado !== EstadoPedido::Listo || ! $pedido->dentroDeVentana()) {
+            throw new ErrorNegocio('CODIGO_NO_DISPONIBLE', 'El código aparece cuando tu pedido está listo y mientras se guarda para ti.', 409);
+        }
+
+        $qr = $codigos->tokenQr($pedido);
+
+        return response()->json(['datos' => [
+            'codigo_pedido' => $pedido->codigo_pedido,
+            'pin' => $pedido->pin_retiro,
+            'qr' => $qr['token'],
+            'qr_expira_en' => $qr['expira_en']->toIso8601String(),
+            'vence_en' => $pedido->vence_en->toIso8601String(),
+            'tienda' => ['id' => $pedido->tienda->id, 'nombre' => $pedido->tienda->nombre],
+        ]]);
     }
 
     // El pedido con ese folio, solo si es del alumno que pregunta.

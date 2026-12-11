@@ -114,6 +114,10 @@ Route::middleware(['auth:sanctum', 'correo.verificado'])->group(function () {
     // #79 (César): GET /pedidos/{codigo}, el pedido para la pantalla de Seguimiento (HU-12).
     Route::get('/pedidos/{codigo}', [PedidoController::class, 'mostrar']);
 
+    // #87 (César): GET /pedidos/{codigo}/retiro, PIN y QR con el pedido LISTO (HU-14).
+    Route::get('/pedidos/{codigo}/retiro', [PedidoController::class, 'retiro'])
+        ->middleware('throttle:30,1');
+
     // #95 (José Ángel): POST /pedidos/{codigo}/cancelar, antes de que la tienda acepte (HU-16).
     Route::post('/pedidos/{codigo}/cancelar', [PedidoController::class, 'cancelar'])
         ->middleware('throttle:10,1');

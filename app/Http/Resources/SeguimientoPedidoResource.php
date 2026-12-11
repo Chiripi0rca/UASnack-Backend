@@ -43,6 +43,8 @@ class SeguimientoPedidoResource extends JsonResource
                 'entregado_en' => $this->entregado_en?->toIso8601String(),
                 'cancelado_en' => $this->cancelado_en?->toIso8601String(),
             ],
+            // #87 (HU-14): hasta cuándo se guarda el pedido LISTO (cuenta regresiva); null antes de LISTO
+            'vence_en' => $this->vence_en?->toIso8601String(),
             'motivo_rechazo' => $this->motivo_rechazo,
             // HU-16: el botón "Cancelar" solo se muestra mientras la tienda no lo acepta
             'puede_cancelar' => $this->resource->sePuedeCancelar(),
