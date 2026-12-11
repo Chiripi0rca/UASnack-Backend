@@ -45,6 +45,7 @@ class Pedido extends Model
         'llego_en',
         'entregado_en',
         'cancelado_en',
+        'vence_en',         // #86: hasta cuándo se guarda el pedido LISTO
     ];
 
     // El alumno solo ve el PIN con el pedido en LISTO, y por su propio endpoint (§6.2).
@@ -64,6 +65,7 @@ class Pedido extends Model
         'llego_en' => 'datetime',
         'entregado_en' => 'datetime',
         'cancelado_en' => 'datetime',
+        'vence_en' => 'datetime',
     ];
 
     // Relaciones
@@ -103,4 +105,10 @@ class Pedido extends Model
 
     // #114: la tienda puede rechazar mientras no empiece a prepararlo (EN_PREPARACION o después, ya no).
     public const ESTADOS_RECHAZABLES = [EstadoPedido::Pagado, EstadoPedido::EnEspera, EstadoPedido::Aceptado];
+
+    // #86 (HU-14): el pedido LISTO sigue guardado para el alumno (no ha vencido su ventana).
+    public function dentroDeVentana(): bool
+    {
+        return $this->vence_en !== null && now()->lt($this->vence_en);
+    }
 }

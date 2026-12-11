@@ -29,6 +29,8 @@ use Illuminate\Support\Facades\DB;
 //   marcarListo → #82 (César) ✓
 //   rechazar → #114 (José Ángel) ✓
 //   cancelarPorUsuario → #94 (Ricardo) ✓
+// Sprint 06:
+//   PIN con CodigoRetiroService y vence_en al pasar a LISTO → #86 (Ricardo) ✓
 class PedidoService
 {
     // Laravel crea estos servicios y los pasa aquí solo (inyección de dependencias).
@@ -36,11 +38,13 @@ class PedidoService
     //   $catalogo  → stock y total calculado en el servidor
     //   $pagos     → el cobro: PedidoService nunca toca la API de Stripe
     //   $avisos    → push o correo al alumno en cada cambio (#83)
+    //   $codigos   → PIN y QR de retiro (#86)
     public function __construct(
         private CapacidadService $capacidad,
         private CatalogoService $catalogo,
         private PagoService $pagos,
         private NotificacionService $avisos,
+        private CodigoRetiroService $codigos,
     ) {
     }
 
@@ -111,7 +115,7 @@ class PedidoService
                 'franja_inicio' => $franja?->format('Y-m-d H:i:s'),
                 'franja_fin' => $franja?->copy()->addMinutes((int) $tienda->duracion_franja_min)->format('Y-m-d H:i:s'),
                 'reparto_cocina' => $reparto,
-                'pin_retiro' => str_pad((string) random_int(0, 9999), 4, '0', STR_PAD_LEFT),
+                'pin_retiro' => $this->codigos->nuevoPin(), // #86: el alumno lo ve hasta que esté LISTO
             ]);
 
             foreach ($calculo['lineas'] as $linea) {
@@ -341,13 +345,21 @@ class PedidoService
 
     // #82 (HU-13): el pedido ya está hecho. EN_PREPARACION → LISTO.
     // Sella listo_en: desde ahí corren los minutos que tiene el alumno para recogerlo (§8 E, 15 por omisión).
+    // #86: sella también vence_en, el final de esa ventana. Se fija aquí y ya no cambia.
     // PedidoListo dispara el push "Tu pedido está listo" con el folio y la tienda.
     public function marcarListo(Pedido $pedido): Pedido
     {
         return $this->transicion($pedido, [EstadoPedido::EnPreparacion], EstadoPedido::Listo, function (Pedido $p) {
             $p->listo_en = now();
+            $p->vence_en = now()->addMinutes($this->minutosParaRecoger($p));
             PedidoListo::dispatch($p);
         });
+    }
+
+    // #86: minutos que se guarda el pedido LISTO para este alumno.
+    private function minutosParaRecoger(Pedido $pedido): int
+    {
+        return (int) config('uasnack.minutos_para_recoger');
     }
 
     // #114 (HU-22): la tienda no puede tomar el pedido. Pide un motivo de la lista cerrada (§6.4).
