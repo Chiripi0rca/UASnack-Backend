@@ -106,6 +106,14 @@ class Pedido extends Model
     // #114: la tienda puede rechazar mientras no empiece a prepararlo (EN_PREPARACION o después, ya no).
     public const ESTADOS_RECHAZABLES = [EstadoPedido::Pagado, EstadoPedido::EnEspera, EstadoPedido::Aceptado];
 
+    // #90 (HU-15): "ya llegué" solo cuando la tienda ya tomó el pedido y aún no está listo (CA-01).
+    public const ESTADOS_PARA_AVISAR_LLEGADA = [EstadoPedido::Aceptado, EstadoPedido::EnPreparacion];
+
+    public function puedeAvisarLlegada(): bool
+    {
+        return in_array($this->estado, self::ESTADOS_PARA_AVISAR_LLEGADA, true);
+    }
+
     // #86 (HU-14): el pedido LISTO sigue guardado para el alumno (no ha vencido su ventana).
     public function dentroDeVentana(): bool
     {

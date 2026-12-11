@@ -31,6 +31,7 @@ use Illuminate\Support\Facades\DB;
 //   cancelarPorUsuario → #94 (Ricardo) ✓
 // Sprint 06:
 //   PIN con CodigoRetiroService y vence_en al pasar a LISTO → #86 (Ricardo) ✓
+//   marcarLlegada → #90 (José Ángel) ✓
 class PedidoService
 {
     // Laravel crea estos servicios y los pasa aquí solo (inyección de dependencias).
@@ -405,6 +406,35 @@ class PedidoService
         $this->avisarAlAlumno($pedido, Plantillas::PEDIDO_CANCELADO);
 
         return $pedido;
+    }
+
+    // #90 (HU-15): el alumno avisa "ya llegué" en el mostrador (§6.3).
+    // No es un estado: solo sella llego_en (CA-03) y la Cola del panel lo resalta con borde ámbar (CA-02).
+    // Solo con el pedido ACEPTADO o EN_PREPARACION (CA-01): antes la tienda ni lo ha tomado, y en LISTO
+    // ya se lo están entregando. Fuera de eso: 409 NO_PUEDE_AVISAR_LLEGADA.
+    // Tocarlo dos veces no cambia la hora del primer aviso.
+    public function marcarLlegada(Pedido $pedido): Pedido
+    {
+        return DB::transaction(function () use ($pedido) {
+            $pedido = Pedido::withoutGlobalScopes()->lockForUpdate()->findOrFail($pedido->id);
+
+            if (! in_array($pedido->estado, Pedido::ESTADOS_PARA_AVISAR_LLEGADA, true)) {
+                throw new ErrorNegocio(
+                    'NO_PUEDE_AVISAR_LLEGADA',
+                    'Puedes avisar que llegaste cuando la tienda ya aceptó tu pedido.',
+                    409,
+                );
+            }
+
+            if ($pedido->llego_en === null) {
+                $pedido->llego_en = now();
+                $pedido->save();
+                // mismo evento que un cambio de estado: el panel vuelve a pedir la cola y pinta el borde
+                $this->avisarCambio($pedido);
+            }
+
+            return $pedido;
+        });
     }
 
     // #114: lo que el pedido apartó al crearse regresa: el stock de cada producto y su tiempo de cocina.
