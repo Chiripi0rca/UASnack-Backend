@@ -14,4 +14,14 @@ return [
     // al vencer, el pedido pasa a NO_RECOGIDO (HU-17).
     'minutos_para_recoger' => (int) env('UASNACK_MINUTOS_PARA_RECOGER', 15),
 
+    // #117 (HU-17): escalera de faltas por no recoger (§8, capa 2). Con cuántas faltas empieza cada
+    // consecuencia. La primera falta siempre es advertencia.
+    'escalera' => [
+        'faltas_ventana_reducida' => 2,   // ventana de recogida reducida en los siguientes pedidos
+        'faltas_bloqueo' => 3,            // no puede pedir durante dias_bloqueo
+        'dias_bloqueo' => 7,
+        'faltas_bloqueo_periodo' => 4,    // no puede pedir el resto del semestre
+        'pedidos_para_caducar' => 10,     // se quita una falta por cada 10 pedidos recogidos
+    ],
+
 ];

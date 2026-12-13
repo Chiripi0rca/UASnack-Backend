@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Services\ReputacionService;
 use Illuminate\Http\Request;
 
 class PerfilResource extends UsuarioResource
@@ -15,7 +16,8 @@ class PerfilResource extends UsuarioResource
                 'nombre' => $this->facultad->nombre,
                 'clave' => $this->facultad->clave,
             ],
-            'faltas' => 0,
+            // #117 (HU-17): faltas del semestre, sin las que ya caducaron
+            'faltas' => app(ReputacionService::class)->faltasActivas($this->resource)->count(),
         ];
     }
 }

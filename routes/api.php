@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\V1\EsperaController;
 use App\Http\Controllers\Api\V1\FranjaController;
 use App\Http\Controllers\Api\V1\PagoController;
 use App\Http\Controllers\Api\V1\PedidoController;
+use App\Http\Controllers\Api\V1\ReputacionController;
 use App\Http\Controllers\Api\V1\StripeWebhookController;
 use App\Http\Controllers\Api\V1\TiendaController;
 use App\Http\Controllers\Api\V1\TiendaAdminController;
@@ -125,6 +126,14 @@ Route::middleware(['auth:sanctum', 'correo.verificado'])->group(function () {
     // #95 (José Ángel): POST /pedidos/{codigo}/cancelar, antes de que la tienda acepte (HU-16).
     Route::post('/pedidos/{codigo}/cancelar', [PedidoController::class, 'cancelar'])
         ->middleware('throttle:10,1');
+});
+
+
+// Alumno: reputación. Requiere sesión. Sprint 06.
+
+Route::middleware('auth:sanctum')->group(function () {
+    // #117 (César): faltas, consecuencia y qué pedido originó cada una (HU-17, tarjeta del Perfil).
+    Route::get('/reputacion', [ReputacionController::class, 'mostrar']);
 });
 
 

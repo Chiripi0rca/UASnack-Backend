@@ -2,13 +2,154 @@
 
 namespace App\Services;
 
+use App\Enums\EstadoPedido;
+use App\Models\IncidenciaNoshow;
+use App\Models\Pedido;
+use App\Models\Usuario;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+
+// Reputación del alumno: faltas por no recoger y sus consecuencias (§8, capa 2).
+//   registrarFalta, caducarFaltas, estado → #117 (César) ✓
+//
+// La escalera (cuántas faltas llevan a qué) sale de escalera(). Con cada falta se guarda la
+// consecuencia que le tocó en ese momento: si las reglas cambian después, no se recalcula hacia atrás.
+//
+// Las faltas cuentan por semestre: enero–junio y julio–diciembre. Al empezar uno nuevo, las del
+// anterior dejan de contar solas, sin ningún proceso que las borre.
 class ReputacionService
 {
-    /**
-     * Create a new class instance.
-     */
-    public function __construct()
+    // #117: el pedido no se recogió. Guarda la falta con su consecuencia y reinicia la cuenta para caducar.
+    // Un mismo pedido nunca cuenta dos veces. Regresa la falta.
+    public function registrarFalta(Pedido $pedido): IncidenciaNoshow
     {
-        //
+        return DB::transaction(function () use ($pedido) {
+            $usuario = Usuario::lockForUpdate()->findOrFail($pedido->id_usuario);
+
+            $existente = IncidenciaNoshow::where('id_pedido', $pedido->id)->first();
+            if ($existente) {
+                return $existente;
+            }
+
+            $faltas = $this->faltasActivas($usuario)->count() + 1;
+            [$penalizacion, $hasta] = $this->consecuencia($usuario, $faltas);
+
+            $falta = IncidenciaNoshow::create([
+                'id_usuario' => $usuario->id,
+                'id_pedido' => $pedido->id,
+                'tipo' => 'no_recogido',
+                'penalizacion_aplicada' => $penalizacion,
+                'bloqueado_hasta' => $hasta,
+                'fecha' => now(),
+            ]);
+
+            // los pedidos recogidos para quitar una falta se cuentan desde la última falta
+            $usuario->entregas_para_caducar = 0;
+            $usuario->save();
+
+            return $falta;
+        });
+    }
+
+    // #117: se llama con cada pedido ENTREGADO (#120). Cada N pedidos recogidos se quita la falta más
+    // vieja (CA-02, N = 10). Sin faltas no hay nada que contar.
+    public function caducarFaltas(Usuario $usuario): void
+    {
+        DB::transaction(function () use ($usuario) {
+            $usuario = Usuario::lockForUpdate()->findOrFail($usuario->id);
+            $activas = $this->faltasActivas($usuario);
+
+            if ($activas->isEmpty()) {
+                return;
+            }
+
+            $usuario->entregas_para_caducar++;
+            if ($usuario->entregas_para_caducar >= $this->escalera($usuario)['pedidos_para_caducar']) {
+                $activas->last()->update(['caducada_en' => now()]);
+                $usuario->entregas_para_caducar = 0;
+            }
+            $usuario->save();
+        });
+    }
+
+    // Faltas que cuentan hoy: del semestre en curso y sin caducar. La más reciente primero.
+    public function faltasActivas(Usuario $usuario): Collection
+    {
+        return IncidenciaNoshow::where('id_usuario', $usuario->id)
+            ->whereNull('caducada_en')
+            ->where('fecha', '>=', $this->inicioDelSemestre())
+            ->orderByDesc('fecha')
+            ->orderByDesc('id')
+            ->get();
+    }
+
+    // Hasta cuándo no puede pedir, o null si no está bloqueado.
+    public function bloqueadoHasta(Usuario $usuario): ?Carbon
+    {
+        $hasta = $this->faltasActivas($usuario)->pluck('bloqueado_hasta')->filter()->max();
+
+        return $hasta && $hasta->isFuture() ? $hasta : null;
+    }
+
+    // #117 (HU-17): lo que ve el alumno en su Perfil (GET /reputacion).
+    //   nivel: sin_faltas (verde) | con_faltas (ámbar) | bloqueado (rojo), Anexo C.1 pantalla 16
+    public function estado(Usuario $usuario): array
+    {
+        $faltas = $this->faltasActivas($usuario)->load('pedido.tienda');
+        $bloqueadoHasta = $this->bloqueadoHasta($usuario);
+        $paraCaducar = $this->escalera($usuario)['pedidos_para_caducar'];
+
+        return [
+            'faltas' => $faltas->count(),
+            'pedidos_cumplidos' => Pedido::where('id_usuario', $usuario->id)
+                ->where('estado', EstadoPedido::Entregado)
+                ->where('entregado_en', '>=', $this->inicioDelSemestre())
+                ->count(),
+            'nivel' => $bloqueadoHasta ? 'bloqueado' : ($faltas->isEmpty() ? 'sin_faltas' : 'con_faltas'),
+            'bloqueado_hasta' => $bloqueadoHasta?->toIso8601String(),
+            // cuántos pedidos recogidos le faltan para que se le quite una falta
+            'pedidos_para_quitar_falta' => $faltas->isEmpty() ? null : max(0, $paraCaducar - (int) $usuario->entregas_para_caducar),
+            // CA-01: qué pedido originó cada falta
+            'incidencias' => $faltas->map(fn (IncidenciaNoshow $f) => [
+                'codigo_pedido' => $f->pedido->codigo_pedido,
+                'tienda' => $f->pedido->tienda->nombre,
+                'fecha' => $f->fecha->toIso8601String(),
+                'penalizacion' => $f->penalizacion_aplicada,
+                'bloqueado_hasta' => $f->bloqueado_hasta?->toIso8601String(),
+            ])->values()->all(),
+        ];
+    }
+
+    // La escalera de §8: con cuántas faltas empieza cada consecuencia.
+    public function escalera(Usuario $usuario): array
+    {
+        return config('uasnack.escalera');
+    }
+
+    // La consecuencia de llegar a $faltas faltas, y hasta cuándo bloquea (null si no bloquea).
+    private function consecuencia(Usuario $usuario, int $faltas): array
+    {
+        $escalera = $this->escalera($usuario);
+
+        return match (true) {
+            $faltas >= $escalera['faltas_bloqueo_periodo'] => [IncidenciaNoshow::BLOQUEO_PERIODO, $this->finDelSemestre()],
+            $faltas >= $escalera['faltas_bloqueo'] => [IncidenciaNoshow::BLOQUEO_TEMPORAL, now()->addDays($escalera['dias_bloqueo'])],
+            $faltas >= $escalera['faltas_ventana_reducida'] => [IncidenciaNoshow::VENTANA_REDUCIDA, null],
+            default => [IncidenciaNoshow::ADVERTENCIA, null],
+        };
+    }
+
+    // Semestres: enero–junio y julio–diciembre, en la hora de la tienda.
+    private function inicioDelSemestre(): Carbon
+    {
+        $hoy = now(CapacidadService::ZONA_HORARIA);
+
+        return $hoy->copy()->setDate($hoy->year, $hoy->month <= 6 ? 1 : 7, 1)->startOfDay()->utc();
+    }
+
+    private function finDelSemestre(): Carbon
+    {
+        return $this->inicioDelSemestre()->setTimezone(CapacidadService::ZONA_HORARIA)->addMonths(6)->subSecond()->utc();
     }
 }
