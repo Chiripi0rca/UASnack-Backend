@@ -39,6 +39,8 @@ class SeguimientoPedidoResource extends JsonResource
             'linea_de_tiempo' => [
                 'creado_en' => $this->creado_en?->toIso8601String(),
                 'aceptado_en' => $this->aceptado_en?->toIso8601String(),
+                // #91 (HU-15): cuándo avisó "ya llegué"; null si no ha avisado
+                'llego_en' => $this->llego_en?->toIso8601String(),
                 'listo_en' => $this->listo_en?->toIso8601String(),
                 'entregado_en' => $this->entregado_en?->toIso8601String(),
                 'cancelado_en' => $this->cancelado_en?->toIso8601String(),
@@ -48,6 +50,9 @@ class SeguimientoPedidoResource extends JsonResource
             'motivo_rechazo' => $this->motivo_rechazo,
             // HU-16: el botón "Cancelar" solo se muestra mientras la tienda no lo acepta
             'puede_cancelar' => $this->resource->sePuedeCancelar(),
+            // #91 (HU-15): el botón "Ya llegué" se muestra con el pedido aceptado o en preparación
+            // y mientras no haya avisado
+            'puede_avisar_llegada' => $this->resource->puedeAvisarLlegada() && $this->llego_en === null,
             // HU-10: "Reembolso aplicado" cuando el dinero ya regresó a la tarjeta
             'reembolsado' => $pago?->estado === EstadoPago::Reembolsado,
         ];

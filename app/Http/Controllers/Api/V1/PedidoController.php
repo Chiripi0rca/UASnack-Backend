@@ -59,6 +59,16 @@ class PedidoController extends Controller
         return $this->mostrar($request, $codigo);
     }
 
+    // #91 (HU-15): POST /pedidos/{codigo}/llegue. El alumno avisa que ya está en el mostrador.
+    // Responde el pedido (misma forma que GET), con llego_en ya sellado. No cambia el estado.
+    // Sin aceptar, ya listo o terminado: 409 NO_PUEDE_AVISAR_LLEGADA. Ajeno: 404.
+    public function llegue(Request $request, string $codigo): JsonResponse
+    {
+        $this->pedidos->marcarLlegada($this->pedidoDelAlumno($request, $codigo));
+
+        return $this->mostrar($request, $codigo);
+    }
+
     // #87 (HU-14): GET /pedidos/{codigo}/retiro. El código para recoger: PIN, QR y hasta cuándo vale.
     // Solo con el pedido LISTO y dentro de su ventana (§6.2): antes no hay nada que recoger, y ya
     // entregado o vencido el código deja de servir (CA-02): 409 CODIGO_NO_DISPONIBLE.
