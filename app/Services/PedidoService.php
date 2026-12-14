@@ -32,6 +32,7 @@ use Illuminate\Support\Facades\DB;
 // Sprint 06:
 //   PIN con CodigoRetiroService y vence_en al pasar a LISTO → #86 (Ricardo) ✓
 //   marcarLlegada → #90 (José Ángel) ✓
+//   expirarVencidos → #116 (José Ángel) ✓
 class PedidoService
 {
     // Laravel crea estos servicios y los pasa aquí solo (inyección de dependencias).
@@ -40,12 +41,14 @@ class PedidoService
     //   $pagos     → el cobro: PedidoService nunca toca la API de Stripe
     //   $avisos    → push o correo al alumno en cada cambio (#83)
     //   $codigos   → PIN y QR de retiro (#86)
+    //   $reputacion → faltas por no recoger (#116)
     public function __construct(
         private CapacidadService $capacidad,
         private CatalogoService $catalogo,
         private PagoService $pagos,
         private NotificacionService $avisos,
         private CodigoRetiroService $codigos,
+        private ReputacionService $reputacion,
     ) {
     }
 
@@ -435,6 +438,36 @@ class PedidoService
 
             return $pedido;
         });
+    }
+
+    // #116 (HU-17): los pedidos LISTO cuya ventana ya venció pasan a NO_RECOGIDO (§8 E).
+    // A cada alumno se le registra la falta (#117) y se le avisa. No hay reembolso ni se devuelve el
+    // stock: la comida ya se hizo. Lo llama pedidos:expirar cada minuto. Regresa cuántos expiró.
+    // Si la tienda lo entregó justo antes, transicion() ve que ya no está LISTO y ese se salta.
+    public function expirarVencidos(): int
+    {
+        $vencidos = Pedido::withoutGlobalScopes()
+            ->where('estado', EstadoPedido::Listo)
+            ->where('vence_en', '<=', now())
+            ->orderBy('id')
+            ->get();
+
+        $expirados = 0;
+        foreach ($vencidos as $pedido) {
+            try {
+                $pedido = $this->transicion($pedido, [EstadoPedido::Listo], EstadoPedido::NoRecogido);
+            } catch (ErrorNegocio) {
+                continue;
+            }
+
+            $falta = $this->reputacion->registrarFalta($pedido);
+            $this->avisarAlAlumno($pedido, Plantillas::PEDIDO_NO_RECOGIDO, [
+                'consecuencia' => Plantillas::textoDeFalta($falta->penalizacion_aplicada),
+            ]);
+            $expirados++;
+        }
+
+        return $expirados;
     }
 
     // #114: lo que el pedido apartó al crearse regresa: el stock de cada producto y su tiempo de cocina.

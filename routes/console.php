@@ -16,3 +16,6 @@ Schedule::command('pedidos:limpiar-pendientes')->everyMinute()->withoutOverlappi
 
 // #180: pagos cuyo aviso de Stripe no llegó, y cobros por devolver
 Schedule::command('pagos:reconciliar')->everyFifteenMinutes()->withoutOverlapping();
+
+// #116 (HU-17): pedidos LISTO que nadie recogió → NO_RECOGIDO y falta al alumno
+Schedule::command('pedidos:expirar')->everyMinute()->withoutOverlapping();

@@ -17,6 +17,9 @@ final class Plantillas
 
     public const PEDIDO_CANCELADO = 'pedido_cancelado';
 
+    // #116 (HU-17)
+    public const PEDIDO_NO_RECOGIDO = 'pedido_no_recogido';
+
     private const TEXTOS = [
         self::PEDIDO_PAGADO => ['Pedido confirmado', 'Folio {codigo_pedido} en {tienda}.'],
         self::PEDIDO_ACEPTADO => ['La tienda aceptó tu pedido', 'Folio {codigo_pedido} en {tienda}.'],
@@ -24,7 +27,21 @@ final class Plantillas
         self::PEDIDO_LISTO => ['Tu pedido está listo', 'Pasa por él a {tienda}, tienes {minutos} min. Folio {codigo_pedido}.'],
         self::PEDIDO_RECHAZADO => ['La tienda no pudo tomar tu pedido', 'Folio {codigo_pedido}. Te devolvimos el importe a tu tarjeta.'],
         self::PEDIDO_CANCELADO => ['Pedido cancelado', 'Folio {codigo_pedido}. Te devolvimos el importe a tu tarjeta.'],
+        self::PEDIDO_NO_RECOGIDO => ['No recogiste tu pedido', 'Folio {codigo_pedido} en {tienda}. Se registró una falta: {consecuencia}'],
     ];
+
+    // #116: la consecuencia de una falta, en palabras del alumno (§8, capa 2)
+    private const FALTAS = [
+        'advertencia' => 'por ahora es solo una advertencia.',
+        'ventana_reducida' => 'en tus siguientes pedidos tendrás menos tiempo para recoger.',
+        'bloqueo_temporal' => 'no podrás pedir durante unos días.',
+        'bloqueo_periodo' => 'no podrás pedir el resto del semestre.',
+    ];
+
+    public static function textoDeFalta(string $penalizacion): string
+    {
+        return self::FALTAS[$penalizacion] ?? 'revisa tu perfil.';
+    }
 
     // [titulo, cuerpo] con los datos puestos. Una plantilla desconocida es un error del código, no del alumno.
     public static function texto(string $plantilla, array $datos): array
