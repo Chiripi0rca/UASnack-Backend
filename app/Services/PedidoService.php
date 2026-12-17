@@ -33,6 +33,7 @@ use Illuminate\Support\Facades\DB;
 //   PIN con CodigoRetiroService y vence_en al pasar a LISTO → #86 (Ricardo) ✓
 //   marcarLlegada → #90 (José Ángel) ✓
 //   expirarVencidos → #116 (José Ángel) ✓
+//   entregar → #120 (Ricardo) ✓
 class PedidoService
 {
     // Laravel crea estos servicios y los pasa aquí solo (inyección de dependencias).
@@ -42,6 +43,7 @@ class PedidoService
     //   $avisos    → push o correo al alumno en cada cambio (#83)
     //   $codigos   → PIN y QR de retiro (#86)
     //   $reputacion → faltas por no recoger (#116)
+    //   $bitacora  → intentos de PIN fallidos en logs_actividad (#120)
     public function __construct(
         private CapacidadService $capacidad,
         private CatalogoService $catalogo,
@@ -49,6 +51,7 @@ class PedidoService
         private NotificacionService $avisos,
         private CodigoRetiroService $codigos,
         private ReputacionService $reputacion,
+        private BitacoraActividad $bitacora,
     ) {
     }
 
@@ -438,6 +441,71 @@ class PedidoService
 
             return $pedido;
         });
+    }
+
+    // #120 (HU-23): la tienda entrega el pedido al validar el código del alumno. LISTO → ENTREGADO.
+    // Las cinco condiciones de §6.2, todas aquí en el servidor:
+    //   1. el pedido es de ESTA tienda                → si no, 404 (no se dice que existe en otra)
+    //   2. está LISTO                                 → 409 PEDIDO_NO_LISTO
+    //   3. dentro de su ventana (vence_en, #86)       → 409 VENTANA_VENCIDA
+    //   4. le quedan intentos (intentos_pin < 5)      → 423 PIN_BLOQUEADO (CA-02; solo el admin lo desbloquea)
+    //   5. el PIN coincide                            → 422 PIN_INCORRECTO, suma un intento y lo anota en la bitácora
+    // $pin = null cuando la tienda escaneó el QR: el token firmado ya probó que es este pedido (#86).
+    // Al entregar: sella entregado_en, limpia intentos_pin, cuenta para quitar faltas (#117) y avisa.
+    public function entregar(Pedido $pedido, Tienda $tienda, ?string $pin, ?int $idEncargado = null): Pedido
+    {
+        // El intento fallido se guarda aunque el error se lance: por eso el error sale DESPUÉS de la
+        // transacción (lanzarlo adentro desharía el intento sumado).
+        [$pedido, $error] = DB::transaction(function () use ($pedido, $tienda, $pin) {
+            $pedido = Pedido::withoutGlobalScopes()->lockForUpdate()->findOrFail($pedido->id);
+
+            if ($pedido->id_tienda !== $tienda->id) {
+                throw new ErrorNegocio('PEDIDO_NO_ENCONTRADO', 'No hay un pedido con ese folio en tu tienda.', 404);
+            }
+            if ($pedido->estado !== EstadoPedido::Listo) {
+                throw new ErrorNegocio('PEDIDO_NO_LISTO', $pedido->estado === EstadoPedido::Entregado
+                    ? 'Este pedido ya se entregó.'
+                    : 'Este pedido todavía no está listo para entregar.', 409);
+            }
+            if (! $pedido->dentroDeVentana()) {
+                throw new ErrorNegocio('VENTANA_VENCIDA', 'Se venció el tiempo para recoger este pedido.', 409);
+            }
+            if ($pedido->intentos_pin >= Pedido::MAX_INTENTOS_PIN) {
+                throw new ErrorNegocio('PIN_BLOQUEADO', 'Este código se bloqueó por demasiados intentos. Pide ayuda al administrador.', 423);
+            }
+
+            if ($pin !== null && ! hash_equals($pedido->pin_retiro, $pin)) {
+                $pedido->intentos_pin++;
+                $pedido->save();
+
+                return [$pedido, 'pin'];
+            }
+
+            $pedido->estado = EstadoPedido::Entregado;
+            $pedido->entregado_en = now();
+            $pedido->intentos_pin = 0;
+            $pedido->save();
+            $this->avisarCambio($pedido);
+
+            return [$pedido, null];
+        });
+
+        if ($error === 'pin') {
+            $restantes = Pedido::MAX_INTENTOS_PIN - $pedido->intentos_pin;
+            $this->bitacora->registrar(BitacoraActividad::PIN_FALLIDO, $idEncargado, $pedido->id_tienda, [
+                'codigo_pedido' => $pedido->codigo_pedido,
+                'intentos' => $pedido->intentos_pin,
+            ]);
+
+            throw new ErrorNegocio('PIN_INCORRECTO', $restantes > 0
+                ? "El PIN no coincide. Quedan {$restantes} ".($restantes === 1 ? 'intento.' : 'intentos.')
+                : 'El PIN no coincide. Este código quedó bloqueado.', 422);
+        }
+
+        $this->reputacion->caducarFaltas($pedido->usuario);
+        $this->avisarAlAlumno($pedido, Plantillas::PEDIDO_ENTREGADO);
+
+        return $pedido;
     }
 
     // #116 (HU-17): los pedidos LISTO cuya ventana ya venció pasan a NO_RECOGIDO (§8 E).

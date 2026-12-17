@@ -114,6 +114,9 @@ class Pedido extends Model
         return in_array($this->estado, self::ESTADOS_PARA_AVISAR_LLEGADA, true);
     }
 
+    // #120 (HU-23): intentos de PIN por pedido antes de bloquearlo (§13.4)
+    public const MAX_INTENTOS_PIN = 5;
+
     // #86 (HU-14): el pedido LISTO sigue guardado para el alumno (no ha vencido su ventana).
     public function dentroDeVentana(): bool
     {

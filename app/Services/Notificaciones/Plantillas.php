@@ -20,6 +20,9 @@ final class Plantillas
     // #116 (HU-17)
     public const PEDIDO_NO_RECOGIDO = 'pedido_no_recogido';
 
+    // #120 (HU-23)
+    public const PEDIDO_ENTREGADO = 'pedido_entregado';
+
     private const TEXTOS = [
         self::PEDIDO_PAGADO => ['Pedido confirmado', 'Folio {codigo_pedido} en {tienda}.'],
         self::PEDIDO_ACEPTADO => ['La tienda aceptó tu pedido', 'Folio {codigo_pedido} en {tienda}.'],
@@ -27,6 +30,7 @@ final class Plantillas
         self::PEDIDO_LISTO => ['Tu pedido está listo', 'Pasa por él a {tienda}, tienes {minutos} min. Folio {codigo_pedido}.'],
         self::PEDIDO_RECHAZADO => ['La tienda no pudo tomar tu pedido', 'Folio {codigo_pedido}. Te devolvimos el importe a tu tarjeta.'],
         self::PEDIDO_CANCELADO => ['Pedido cancelado', 'Folio {codigo_pedido}. Te devolvimos el importe a tu tarjeta.'],
+        self::PEDIDO_ENTREGADO => ['¡Gracias por tu compra!', 'Recogiste tu pedido {codigo_pedido} en {tienda}.'],
         self::PEDIDO_NO_RECOGIDO => ['No recogiste tu pedido', 'Folio {codigo_pedido} en {tienda}. Se registró una falta: {consecuencia}'],
     ];
 
