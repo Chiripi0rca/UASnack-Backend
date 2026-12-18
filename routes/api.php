@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\V1\CatalogoController;
 use App\Http\Controllers\Api\V1\ColaPedidosController;
 use App\Http\Controllers\Api\V1\FacultadController;
 use App\Http\Controllers\Api\V1\EsperaController;
+use App\Http\Controllers\Api\V1\EntregaController;
 use App\Http\Controllers\Api\V1\FranjaController;
 use App\Http\Controllers\Api\V1\PagoController;
 use App\Http\Controllers\Api\V1\PedidoController;
@@ -195,6 +196,11 @@ Route::prefix('tienda')
         Route::post('/pedidos/{codigo}/preparar', [ColaPedidosController::class, 'preparar']);
         Route::post('/pedidos/{codigo}/listo', [ColaPedidosController::class, 'listo']);
         Route::post('/pedidos/{codigo}/rechazar', [ColaPedidosController::class, 'rechazar']);
+
+        // #121 (José Ángel): rail de entrega, valida el QR o el PIN y entrega (HU-23).
+        // 30 por minuto: sobra para un mostrador y frena a quien quiera probar PINs (§13.4).
+        Route::post('/entregas/validar', [EntregaController::class, 'validar'])
+            ->middleware('throttle:30,1');
     });
 
 
