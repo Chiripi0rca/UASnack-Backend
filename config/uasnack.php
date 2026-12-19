@@ -16,8 +16,10 @@ return [
 
     // #117 (HU-17): escalera de faltas por no recoger (§8, capa 2). Con cuántas faltas empieza cada
     // consecuencia. La primera falta siempre es advertencia.
+    // #126 (HU-32): son los valores por omisión; cada facultad tiene los suyos en reglas_facultad.
     'escalera' => [
         'faltas_ventana_reducida' => 2,   // ventana de recogida reducida en los siguientes pedidos
+        'ventana_reducida_min' => 10,     // #126: minutos para recoger con la ventana reducida
         'faltas_bloqueo' => 3,            // no puede pedir durante dias_bloqueo
         'dias_bloqueo' => 7,
         'faltas_bloqueo_periodo' => 4,    // no puede pedir el resto del semestre

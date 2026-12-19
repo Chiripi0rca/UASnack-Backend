@@ -34,6 +34,7 @@ use Illuminate\Support\Facades\DB;
 //   marcarLlegada → #90 (José Ángel) ✓
 //   expirarVencidos → #116 (José Ángel) ✓
 //   entregar → #120 (Ricardo) ✓
+//   crear revisa el bloqueo por faltas y la ventana sale de la reputación → #126 (Ricardo) ✓
 class PedidoService
 {
     // Laravel crea estos servicios y los pasa aquí solo (inyección de dependencias).
@@ -87,6 +88,9 @@ class PedidoService
         ?Carbon $franja,
         string $claveIdem,
     ): Pedido {
+        // #126 (HU-32): bloqueado por faltas no puede pedir (403 USUARIO_BLOQUEADO)
+        $this->reputacion->validarQuePuedePedir($usuario);
+
         $tienda = $this->catalogo->tiendaActiva($idTienda); // 404 si no existe o está de baja
 
         if (! $tienda->cuenta_habilitada) {
@@ -364,9 +368,10 @@ class PedidoService
     }
 
     // #86: minutos que se guarda el pedido LISTO para este alumno.
+    // #126: los de su facultad, reducidos si ya acumuló faltas (§8, capa 2).
     private function minutosParaRecoger(Pedido $pedido): int
     {
-        return (int) config('uasnack.minutos_para_recoger');
+        return $this->reputacion->minutosParaRecoger($pedido->usuario);
     }
 
     // #114 (HU-22): la tienda no puede tomar el pedido. Pide un motivo de la lista cerrada (§6.4).

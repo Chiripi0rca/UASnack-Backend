@@ -3,8 +3,10 @@
 namespace App\Services;
 
 use App\Enums\EstadoPedido;
+use App\Exceptions\ErrorNegocio;
 use App\Models\IncidenciaNoshow;
 use App\Models\Pedido;
+use App\Models\ReglasFacultad;
 use App\Models\Usuario;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -12,6 +14,7 @@ use Illuminate\Support\Facades\DB;
 
 // Reputación del alumno: faltas por no recoger y sus consecuencias (§8, capa 2).
 //   registrarFalta, caducarFaltas, estado → #117 (César) ✓
+//   puedePedir, validarQuePuedePedir, minutosParaRecoger; escalera desde reglas_facultad → #126 (Ricardo) ✓
 //
 // La escalera (cuántas faltas llevan a qué) sale de escalera(). Con cada falta se guarda la
 // consecuencia que le tocó en ese momento: si las reglas cambian después, no se recalcula hacia atrás.
@@ -121,10 +124,41 @@ class ReputacionService
         ];
     }
 
-    // La escalera de §8: con cuántas faltas empieza cada consecuencia.
+    // #126 (HU-32): la escalera de bloqueo. Puede pedir si ninguna falta activa lo tiene bloqueado.
+    public function puedePedir(Usuario $usuario): bool
+    {
+        return $this->bloqueadoHasta($usuario) === null;
+    }
+
+    // #126: lo mismo, pero como error para PedidoService::crear: 403 USUARIO_BLOQUEADO con la fecha.
+    public function validarQuePuedePedir(Usuario $usuario): void
+    {
+        $hasta = $this->bloqueadoHasta($usuario);
+        if ($hasta) {
+            $fecha = $hasta->setTimezone(CapacidadService::ZONA_HORARIA)->format('d/m/Y');
+            throw new ErrorNegocio('USUARIO_BLOQUEADO', "Por faltas acumuladas no puedes pedir hasta el {$fecha}.", 403);
+        }
+    }
+
+    // #126: minutos que se le guarda un pedido LISTO a este alumno (§8 E). Con las faltas de la
+    // ventana reducida, menos. Se calcula al pasar a LISTO (#86) y queda fijo en vence_en.
+    public function minutosParaRecoger(Usuario $usuario): int
+    {
+        $reglas = ReglasFacultad::deFacultad($usuario->id_facultad);
+
+        return $this->faltasActivas($usuario)->count() >= $reglas->faltas_ventana_reducida
+            ? $reglas->ventana_reducida_min
+            : $reglas->ventana_recogida_min;
+    }
+
+    // La escalera de §8: con cuántas faltas empieza cada consecuencia. #126: la de la facultad del alumno,
+    // como esté HOY. Una falta guarda su consecuencia al registrarse, así que un cambio de reglas solo
+    // aplica hacia adelante (HU-32, CA-02).
     public function escalera(Usuario $usuario): array
     {
-        return config('uasnack.escalera');
+        return ReglasFacultad::deFacultad($usuario->id_facultad)->only([
+            'faltas_ventana_reducida', 'faltas_bloqueo', 'dias_bloqueo', 'faltas_bloqueo_periodo', 'pedidos_para_caducar',
+        ]);
     }
 
     // La consecuencia de llegar a $faltas faltas, y hasta cuándo bloquea (null si no bloquea).
