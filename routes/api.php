@@ -10,6 +10,7 @@ use App\Http\Controllers\Api\V1\EntregaController;
 use App\Http\Controllers\Api\V1\FranjaController;
 use App\Http\Controllers\Api\V1\PagoController;
 use App\Http\Controllers\Api\V1\PedidoController;
+use App\Http\Controllers\Api\V1\ReglasController;
 use App\Http\Controllers\Api\V1\ReputacionController;
 use App\Http\Controllers\Api\V1\StripeWebhookController;
 use App\Http\Controllers\Api\V1\TiendaController;
@@ -244,6 +245,10 @@ Route::prefix('admin')
             '/usuarios/buscar',
             [TiendaAdminController::class, 'buscarUsuario']
         );
+
+        // #127 (César): reglas de la facultad, escalera de penalización y ventana (HU-32).
+        Route::get('/reglas', [ReglasController::class, 'mostrar']);
+        Route::put('/reglas', [ReglasController::class, 'actualizar']);
     });
 
 
