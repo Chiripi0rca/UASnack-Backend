@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Exceptions\ErrorNegocio;
+use App\Models\ReglasFacultad;
 use App\Models\Tienda;
 use App\Models\Usuario;
 use Illuminate\Support\Collection;
@@ -41,11 +42,15 @@ class TiendaAdminService
             );
         }
 
+        // #127 (HU-32): lo que no mande el cliente sale de las reglas de la facultad
+        $reglas = ReglasFacultad::deFacultad($admin->id_facultad);
+
         $tienda = Tienda::create([
             'nombre'           => $datos['nombre'],
             'ubicacion'        => $datos['ubicacion'],
-            'horario_apertura' => $datos['horario_apertura'],
-            'horario_cierre'   => $datos['horario_cierre'],
+            'horario_apertura' => $datos['horario_apertura'] ?? $reglas->horario_apertura,
+            'horario_cierre'   => $datos['horario_cierre'] ?? $reglas->horario_cierre,
+            'duracion_franja_min' => $reglas->duracion_franja_min,
             // La facultad sale del admin, NUNCA del cliente:
             'id_facultad'      => $admin->id_facultad,
              'cupo_bajo_demanda' => self::CUPO_BAJO_DEMANDA_INICIAL,
