@@ -19,3 +19,6 @@ Schedule::command('pagos:reconciliar')->everyFifteenMinutes()->withoutOverlappin
 
 // #116 (HU-17): pedidos LISTO que nadie recogió → NO_RECOGIDO y falta al alumno
 Schedule::command('pedidos:expirar')->everyMinute()->withoutOverlapping();
+
+// #123 (HU-27): corte de caja del día anterior de cada tienda, al pasar la medianoche de Mazatlán
+Schedule::command('cortes:consolidar')->dailyAt('00:05')->timezone('America/Mazatlan')->withoutOverlapping();
