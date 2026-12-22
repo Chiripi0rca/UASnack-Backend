@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\CapacidadController;
 use App\Http\Controllers\Api\V1\CatalogoController;
 use App\Http\Controllers\Api\V1\ColaPedidosController;
+use App\Http\Controllers\Api\V1\CorteCajaController;
 use App\Http\Controllers\Api\V1\FacultadController;
 use App\Http\Controllers\Api\V1\EsperaController;
 use App\Http\Controllers\Api\V1\EntregaController;
@@ -202,6 +203,9 @@ Route::prefix('tienda')
         // 30 por minuto: sobra para un mostrador y frena a quien quiera probar PINs (§13.4).
         Route::post('/entregas/validar', [EntregaController::class, 'validar'])
             ->middleware('throttle:30,1');
+
+        // #124 (HU-27): corte de caja del día (o de ?fecha=AAAA-MM-DD)
+        Route::get('/corte', [CorteCajaController::class, 'mostrar']);
     });
 
 
