@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Enums\EstadoDescuento;
 use App\Enums\EstadoPedido;
 use App\Exceptions\ErrorNegocio;
 use App\Models\CapacidadFranja;
@@ -340,17 +339,10 @@ class CapacidadService
 
     // #52: descuentos de la tienda que valen ese día: activos, vigentes y para ese día de la semana.
     // Se piden una sola vez y descuentoDeLaFranja() los revisa hora por hora.
+    // #137: la regla de "vigente" vive en el modelo, la misma que usa el cobro (CatalogoService)
     private function descuentosDelDia(Tienda $tienda, Carbon $ahora): Collection
     {
-        $dia = $ahora->format('Y-m-d');
-
-        return Descuento::withoutGlobalScopes()
-            ->where('id_tienda', $tienda->id)
-            ->where('activo', EstadoDescuento::Activo->value)
-            ->whereDate('vigente_desde', '<=', $dia)
-            ->where(fn ($q) => $q->whereNull('vigente_hasta')->orWhereDate('vigente_hasta', '>=', $dia))
-            ->get()
-            ->filter(fn (Descuento $d) => in_array($ahora->dayOfWeek, json_decode($d->dias_semana, true) ?? [], true));
+        return Descuento::vigentesEn($tienda->id, $ahora);
     }
 
     // #52: el porcentaje con el que se marca la franja ("11:00–11:10 · −10%"), o null.
@@ -358,7 +350,7 @@ class CapacidadService
     private function descuentoDeLaFranja(Collection $descuentos, string $hora): ?int
     {
         $porcentaje = $descuentos
-            ->filter(fn (Descuento $d) => substr($d->hora_inicio, 0, 5) <= $hora && $hora < substr($d->hora_fin, 0, 5))
+            ->filter(fn (Descuento $d) => $d->cubreHora($hora))
             ->max('porcentaje');
 
         return $porcentaje === null ? null : (int) $porcentaje;

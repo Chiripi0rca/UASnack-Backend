@@ -6,6 +6,7 @@ use App\Documents\CatalogoDinamico;
 use App\Enums\EstadoProducto;
 use App\Exceptions\ErrorNegocio;
 use App\Jobs\EspejarProductoEnMongo;
+use App\Models\Descuento;
 use App\Models\OpcionProducto;
 use App\Models\Producto;
 use App\Models\Tienda;
@@ -193,6 +194,9 @@ class CatalogoService
         $idTienda = null;
         $totalCentavos = 0;
         $desglose = [];
+        // #137 (HU-20): descuentos que valen en la franja elegida. Se buscan una vez, con la tienda
+        // del primer producto. "Voy saliendo" (sin franja) no lleva descuento: es de franja valle.
+        $descuentos = null;
 
         foreach ($lineas as $linea) {
             $producto = $productos->get((int) ($linea['id_producto'] ?? 0));
@@ -218,11 +222,20 @@ class CatalogoService
             $unitarioCentavos = $this->aCentavos($producto->precio)
                 + $extras->sum(fn (OpcionProducto $o) => $this->aCentavos($o->precio));
 
-            // HU-20 (#262): aquí se aplica el descuento vigente de $franja para este producto
-            // o su categoría. Mientras no exista, el descuento es 0.
-            $descuentoCentavos = 0;
+            // #137 (HU-20, §7.6): el descuento vigente de la franja para este producto o su categoría.
+            // Si le tocan dos, el mayor; nunca se suman. Se calcula aquí, en el servidor, siempre:
+            // la app solo lo muestra. Queda congelado en detalle_pedido aunque luego cambie la promoción.
+            $descuentos ??= $franja
+                ? Descuento::vigentesEn($idTienda, $franja)->filter(fn (Descuento $d) => $d->cubreHora($franja->format('H:i')))
+                : collect();
+            $porcentaje = (int) $descuentos->filter(fn (Descuento $d) => $d->aplicaA($producto))->max('porcentaje');
+            $descuentoUnitario = intdiv($unitarioCentavos * $porcentaje + 50, 100); // redondeo al centavo
 
-            $subtotalCentavos = $unitarioCentavos * $cantidad - $descuentoCentavos;
+            // precio_unitario ya con descuento; descuento_aplicado = lo que se rebajó en toda la línea
+            $unitarioCentavos -= $descuentoUnitario;
+            $descuentoCentavos = $descuentoUnitario * $cantidad;
+
+            $subtotalCentavos = $unitarioCentavos * $cantidad;
             $totalCentavos += $subtotalCentavos;
 
             $desglose[] = [
@@ -238,6 +251,7 @@ class CatalogoService
                 ])->values()->all(),
                 'precio_unitario' => $unitarioCentavos / 100,
                 'descuento_aplicado' => $descuentoCentavos / 100,
+                'porcentaje_descuento' => $porcentaje,
                 'subtotal' => $subtotalCentavos / 100,
             ];
         }
