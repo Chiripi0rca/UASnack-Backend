@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\V1\CapacidadController;
 use App\Http\Controllers\Api\V1\CatalogoController;
 use App\Http\Controllers\Api\V1\ColaPedidosController;
 use App\Http\Controllers\Api\V1\CorteCajaController;
+use App\Http\Controllers\Api\V1\DescuentoController;
 use App\Http\Controllers\Api\V1\FacultadController;
 use App\Http\Controllers\Api\V1\EsperaController;
 use App\Http\Controllers\Api\V1\EntregaController;
@@ -206,6 +207,10 @@ Route::prefix('tienda')
 
         // #124 (HU-27): corte de caja del día (o de ?fecha=AAAA-MM-DD)
         Route::get('/corte', [CorteCajaController::class, 'mostrar']);
+
+        // #138 (HU-20): descuentos en franja valle de la tienda
+        Route::get('/descuentos', [DescuentoController::class, 'index']);
+        Route::put('/descuentos', [DescuentoController::class, 'actualizar']);
     });
 
 
