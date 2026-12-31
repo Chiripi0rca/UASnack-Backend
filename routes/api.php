@@ -13,6 +13,7 @@ use App\Http\Controllers\Api\V1\FranjaController;
 use App\Http\Controllers\Api\V1\PagoController;
 use App\Http\Controllers\Api\V1\PedidoController;
 use App\Http\Controllers\Api\V1\ReglasController;
+use App\Http\Controllers\Api\V1\RepetirPedidoController;
 use App\Http\Controllers\Api\V1\ReputacionController;
 use App\Http\Controllers\Api\V1\StripeWebhookController;
 use App\Http\Controllers\Api\V1\TiendaController;
@@ -117,6 +118,9 @@ Route::middleware(['auth:sanctum', 'correo.verificado'])->group(function () {
         ->middleware(['idempotencia', 'throttle:10,1']);
 
     // #79 (César): GET /pedidos/{codigo}, el pedido para la pantalla de Seguimiento (HU-12).
+    // #129 (José Ángel): carrito armado con el último pedido, sin crearlo (HU-18)
+    Route::get('/pedidos/ultimo/repetir', [RepetirPedidoController::class, 'mostrar']);
+
     Route::get('/pedidos/{codigo}', [PedidoController::class, 'mostrar']);
 
     // #91 (Ricardo): POST /pedidos/{codigo}/llegue, el aviso "ya llegué" (HU-15).
