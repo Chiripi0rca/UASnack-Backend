@@ -14,6 +14,9 @@ class BitacoraActividad
 {
     public const PIN_FALLIDO = 'pin_fallido';
 
+    // #143 (HU-29): un alumno quiso una hora que ya estaba llena. datos: { franja: 'Y-m-d H:i', minutos }
+    public const FRANJA_LLENA = 'franja_llena';
+
     public function registrar(string $tipo, ?int $idUsuario, ?int $idTienda, array $datos = []): void
     {
         try {

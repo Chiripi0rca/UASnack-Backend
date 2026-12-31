@@ -22,3 +22,6 @@ Schedule::command('pedidos:expirar')->everyMinute()->withoutOverlapping();
 
 // #123 (HU-27): corte de caja del día anterior de cada tienda, al pasar la medianoche de Mazatlán
 Schedule::command('cortes:consolidar')->dailyAt('00:05')->timezone('America/Mazatlan')->withoutOverlapping();
+
+// #143 (HU-29): curva de demanda por franja (últimas 4 semanas), después del corte de caja
+Schedule::command('demanda:agregar')->dailyAt('00:15')->timezone('America/Mazatlan')->withoutOverlapping();
