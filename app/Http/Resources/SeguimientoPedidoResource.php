@@ -3,6 +3,7 @@
 namespace App\Http\Resources;
 
 use App\Enums\EstadoPago;
+use App\Enums\EstadoPedido;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -55,6 +56,12 @@ class SeguimientoPedidoResource extends JsonResource
             'puede_avisar_llegada' => $this->resource->puedeAvisarLlegada() && $this->llego_en === null,
             // HU-10: "Reembolso aplicado" cuando el dinero ya regresó a la tarjeta
             'reembolsado' => $pago?->estado === EstadoPago::Reembolsado,
+            // #134 (HU-19): ya entregado y sin calificar → la app ofrece calificar (siempre se puede omitir)
+            'puede_calificar' => $this->estado === EstadoPedido::Entregado && $this->calificacion === null,
+            'calificacion' => $this->calificacion ? [
+                'estrellas' => $this->calificacion->estrellas,
+                'comentario' => $this->calificacion->comentario,
+            ] : null,
         ];
     }
 }

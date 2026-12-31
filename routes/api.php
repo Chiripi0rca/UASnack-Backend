@@ -128,6 +128,10 @@ Route::middleware(['auth:sanctum', 'correo.verificado'])->group(function () {
         ->middleware('throttle:30,1');
 
     // #95 (José Ángel): POST /pedidos/{codigo}/cancelar, antes de que la tienda acepte (HU-16).
+    // #134 (César): POST /pedidos/{codigo}/calificar, 1 a 5 estrellas después de recogerlo (HU-19).
+    Route::post('/pedidos/{codigo}/calificar', [PedidoController::class, 'calificar'])
+        ->middleware('throttle:10,1');
+
     Route::post('/pedidos/{codigo}/cancelar', [PedidoController::class, 'cancelar'])
         ->middleware('throttle:10,1');
 });

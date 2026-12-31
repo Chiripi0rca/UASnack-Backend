@@ -3,12 +3,14 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\CalificarPedidoRequest;
 use App\Http\Requests\CrearPedidoRequest;
 use App\Http\Resources\PedidoResource;
 use App\Http\Resources\SeguimientoPedidoResource;
 use App\Enums\EstadoPedido;
 use App\Exceptions\ErrorNegocio;
 use App\Models\Pedido;
+use App\Services\CalificacionService;
 use App\Services\CodigoRetiroService;
 use Illuminate\Http\Request;
 use App\Services\PedidoService;
@@ -92,6 +94,24 @@ class PedidoController extends Controller
             'vence_en' => $pedido->vence_en->toIso8601String(),
             'tienda' => ['id' => $pedido->tienda->id, 'nombre' => $pedido->tienda->nombre],
         ]]);
+    }
+
+    // #134 (HU-19): POST /pedidos/{codigo}/calificar { estrellas, comentario? } → 201 con la calificación.
+    // Solo ENTREGADO (409 PEDIDO_NO_ENTREGADO) y una sola vez (409 YA_CALIFICADO). Ajeno: 404.
+    public function calificar(CalificarPedidoRequest $request, string $codigo, CalificacionService $calificaciones): JsonResponse
+    {
+        $calificacion = $calificaciones->calificar(
+            $this->pedidoDelAlumno($request, $codigo),
+            (int) $request->validated('estrellas'),
+            $request->validated('comentario'),
+        );
+
+        return response()->json(['datos' => [
+            'codigo_pedido' => $codigo,
+            'estrellas' => $calificacion->estrellas,
+            'comentario' => $calificacion->comentario,
+            'creado_en' => $calificacion->creado_en?->toIso8601String(),
+        ]], 201);
     }
 
     // El pedido con ese folio, solo si es del alumno que pregunta.
