@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Attributes\ScopedBy;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 // Si quien pide es un encargado, solo ve los pedidos de su tienda (#163).
 #[ScopedBy([DeLaTiendaDelEncargado::class])]
@@ -89,6 +90,12 @@ class Pedido extends Model
     public function pagos(): HasMany
     {
         return $this->hasMany(Pago::class, 'id_pedido');
+    }
+
+    // #133 (HU-19): la calificación del alumno, si ya calificó (solo una por pedido)
+    public function calificacion(): HasOne
+    {
+        return $this->hasOne(Calificacion::class, 'id_pedido')->withoutGlobalScopes();
     }
 
     // #79 (HU-16): el alumno puede cancelar sin penalización mientras la tienda no acepta su pedido.
