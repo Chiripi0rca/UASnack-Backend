@@ -106,8 +106,27 @@ class PedidoService
         }
 
         $minutos = $this->minutosDeCocina($lineas);
-        $franja = $this->validarRetiro($tienda, $modoRetiro, $franja, $minutos);
+        $pedida = $franja;
 
+        try {
+            $franja = $this->validarRetiro($tienda, $modoRetiro, $franja, $minutos);
+
+            return $this->guardarNuevo($usuario, $tienda, $calculo, $modoRetiro, $franja, $minutos, $claveIdem, $lineas);
+        } catch (ErrorNegocio $error) {
+            // #143 (HU-29, §7.5): la demanda que se perdió por franja llena también cuenta
+            if ($error->codigo === 'FRANJA_LLENA' && $pedida) {
+                $this->bitacora->registrar(BitacoraActividad::FRANJA_LLENA, $usuario->id, $tienda->id, [
+                    'franja' => $pedida->format('Y-m-d H:i'),
+                    'minutos' => $minutos,
+                ]);
+            }
+            throw $error;
+        }
+    }
+
+    // La parte que escribe: stock → cupo → pedido → cobro, todo o nada.
+    private function guardarNuevo(Usuario $usuario, Tienda $tienda, array $calculo, string $modoRetiro, ?Carbon $franja, int $minutos, string $claveIdem, array $lineas): Pedido
+    {
         return DB::transaction(function () use ($usuario, $tienda, $calculo, $modoRetiro, $franja, $minutos, $claveIdem, $lineas) {
             $this->catalogo->descontarStock($lineas);
 

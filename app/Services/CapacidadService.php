@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Enums\EstadoPedido;
 use App\Exceptions\ErrorNegocio;
 use App\Models\CapacidadFranja;
+use App\Models\DemandaFranja;
 use App\Models\Descuento;
 use App\Models\OcupacionFranja;
 use App\Models\Pedido;
@@ -371,5 +372,179 @@ class CapacidadService
             ->where('hora_inicio', $franja->format('H:i:s'))
             ->lockForUpdate()
             ->first();
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // #143 (HU-29, T-91 y §7.5): horas pico y sugerencia de cupo. Leen demanda_por_franja, que llena
+    // de noche "demanda:agregar". NUNCA cambian la capacidad: la sugerencia es una vista previa que el
+    // encargado aplica (toda o en parte) con PUT /tienda/capacidad.
+
+    public const HOLGURA = 1.15;            // 15% arriba de la demanda real
+    public const PICO = 0.75;               // franja con 75% o más de la demanda más alta del día
+    public const VALLE = 0.25;              // con capacidad y 25% o menos de esa demanda
+    public const MAXIMO_PERSONAS = 20;      // el mismo tope que PUT /tienda/capacidad
+
+    // La curva de un día de la semana (0 = domingo): cada franja con capacidad o con demanda.
+    // [{ hora_inicio, pedidos_promedio, minutos_atendidos, minutos_rechazados, demanda_real,
+    //    minutos_capacidad, personas, pico, valle }]
+    public function curvaDemanda(Tienda $tienda, int $diaSemana): array
+    {
+        $duracion = max(1, (int) $tienda->duracion_franja_min);
+
+        $demanda = DemandaFranja::withoutGlobalScopes()
+            ->where('id_tienda', $tienda->id)->where('dia_semana', $diaSemana)
+            ->get()->keyBy(fn (DemandaFranja $d) => substr($d->franja, 0, 5));
+
+        $capacidad = CapacidadFranja::withoutGlobalScopes()
+            ->where('id_tienda', $tienda->id)->where('dia_semana', $diaSemana)
+            ->get()->keyBy(fn (CapacidadFranja $c) => substr($c->hora_inicio, 0, 5));
+
+        $horas = $demanda->keys()->merge($capacidad->keys())->unique()->sort()->values();
+
+        $curva = $horas->map(function (string $hora) use ($demanda, $capacidad, $duracion) {
+            $d = $demanda->get($hora);
+            $minutosCapacidad = (int) ($capacidad->get($hora)?->minutos_cocina ?? 0);
+
+            return [
+                'hora_inicio' => $hora,
+                'pedidos_promedio' => $d?->pedidos_promedio ?? 0.0,
+                'minutos_atendidos' => $d?->minutos_cocina_promedio ?? 0.0,
+                'minutos_rechazados' => $d?->minutos_rechazados_promedio ?? 0.0,
+                'demanda_real' => round($d?->demandaReal() ?? 0.0, 2),
+                'minutos_capacidad' => $minutosCapacidad,
+                'personas' => (int) round($minutosCapacidad / $duracion),
+                'tiene_capacidad' => $capacidad->has($hora),
+            ];
+        });
+
+        $maxima = (float) $curva->max('demanda_real');
+
+        return $curva->map(fn (array $f) => $f + [
+            'pico' => $maxima > 0 && $f['demanda_real'] >= $maxima * self::PICO,
+            'valle' => $maxima > 0 && $f['minutos_capacidad'] > 0 && $f['demanda_real'] <= $maxima * self::VALLE,
+        ])->values()->all();
+    }
+
+    // Cuántas semanas de historia tiene la curva de la tienda (0 si nunca se ha consolidado)
+    public function semanasDeHistoria(Tienda $tienda): int
+    {
+        return (int) DemandaFranja::withoutGlobalScopes()->where('id_tienda', $tienda->id)->max('semanas');
+    }
+
+    // Sugerencia para un día de la semana: { tipo, mensaje, cambios, total_actual, total_sugerido }.
+    //   SIN_HISTORIAL → menos de 4 semanas de pedidos: todavía no se sugiere nada (arranque en frío)
+    //   SIN_CAMBIOS   → el cupo actual ya alcanza
+    //   REDISTRIBUIR  → mover personas de las franjas valle a las pico; el total del día no cambia
+    //   AMPLIAR       → hace falta más gente en el día: sube las franjas que se quedan cortas
+    // Por franja: personas = (atendida + rechazada) × 1.15 / duración, redondeado hacia arriba, sin pasar
+    // del techo: lo más que el dueño ya pone en una franja ese día (su gente real), nunca más de 20.
+    // cambios: [{ dia_semana, hora_inicio, personas_actuales, personas_sugeridas }], listo para PUT /tienda/capacidad.
+    public function sugerirCupo(Tienda $tienda, int $diaSemana): array
+    {
+        $curva = collect($this->curvaDemanda($tienda, $diaSemana));
+        $semanas = $this->semanasDeHistoria($tienda);
+        $duracion = max(1, (int) $tienda->duracion_franja_min);
+
+        $base = ['tipo' => 'SIN_CAMBIOS', 'mensaje' => '', 'cambios' => [], 'total_actual' => (int) $curva->sum('personas'), 'total_sugerido' => (int) $curva->sum('personas')];
+
+        if ($semanas < DemandaService::SEMANAS) {
+            $faltan = DemandaService::SEMANAS - $semanas;
+
+            return ['tipo' => 'SIN_HISTORIAL', 'mensaje' => "Todavía no hay suficientes pedidos para sugerirte un cupo. Vuelve en {$faltan} ".($faltan === 1 ? 'semana' : 'semanas').'.'] + $base;
+        }
+
+        $franjas = $curva->where('tiene_capacidad', true)->values();
+        $techo = min(self::MAXIMO_PERSONAS, (int) $franjas->max('personas'));
+        if ($franjas->isEmpty() || $techo === 0) {
+            return ['mensaje' => 'Ese día no tienes capacidad configurada.'] + $base;
+        }
+
+        // lo que cada franja necesita, ya con la holgura y el techo
+        $objetivo = $franjas->mapWithKeys(function (array $f) use ($duracion, $techo) {
+            $necesarias = (int) ceil(round($f['demanda_real'] * self::HOLGURA / $duracion, 4));
+            $minimo = $f['personas'] > 0 ? 1 : 0; // una franja abierta no se cierra por sugerencia
+
+            return [$f['hora_inicio'] => max($minimo, min($techo, $necesarias))];
+        });
+        $actual = $franjas->mapWithKeys(fn (array $f) => [$f['hora_inicio'] => $f['personas']]);
+
+        $faltantes = $objetivo->filter(fn (int $p, string $h) => $p > $actual[$h]);
+        if ($faltantes->isEmpty()) {
+            return ['mensaje' => $this->mensajeDemanda($curva, 'Tu cupo actual alcanza para la demanda de ese día.')] + $base;
+        }
+
+        $nuevo = $actual->all();
+        if ($objetivo->sum() <= $actual->sum()) {
+            // REDISTRIBUIR: lo que falta en las pico se toma de las que sobran, empezando por la que más sobra
+            $tipo = 'REDISTRIBUIR';
+            $porCubrir = $faltantes->sum(fn (int $p, string $h) => $p - $actual[$h]);
+            foreach ($faltantes as $h => $p) {
+                $nuevo[$h] = $p;
+            }
+            $sobrantes = $objetivo->filter(fn (int $p, string $h) => $p < $actual[$h])
+                ->map(fn (int $p, string $h) => $actual[$h] - $p)
+                ->sortDesc();
+            foreach ($sobrantes as $h => $sobra) {
+                $quita = min($sobra, $porCubrir);
+                $nuevo[$h] -= $quita;
+                $porCubrir -= $quita;
+                if ($porCubrir === 0) {
+                    break;
+                }
+            }
+        } else {
+            // AMPLIAR: solo se suben las que se quedan cortas; ninguna baja
+            $tipo = 'AMPLIAR';
+            foreach ($faltantes as $h => $p) {
+                $nuevo[$h] = $p;
+            }
+        }
+
+        $cambios = collect($nuevo)
+            ->filter(fn (int $p, string $h) => $p !== $actual[$h])
+            ->map(fn (int $p, string $h) => [
+                'dia_semana' => $diaSemana,
+                'hora_inicio' => $h,
+                'personas_actuales' => $actual[$h],
+                'personas_sugeridas' => $p,
+            ])
+            ->sortKeys()->values()->all();
+
+        $cola = $tipo === 'REDISTRIBUIR'
+            ? 'Te conviene mover gente de las horas flojas a las pico, sin sumar personas al día.'
+            : 'Con tu gente actual no alcanza: te conviene sumar personas en las horas pico.';
+
+        return [
+            'tipo' => $tipo,
+            'mensaje' => $this->mensajeDemanda($curva, $cola),
+            'cambios' => $cambios,
+            'total_actual' => (int) $actual->sum(),
+            'total_sugerido' => (int) array_sum($nuevo),
+        ];
+    }
+
+    // "Tus horas pico son 9:50 y 13:00. A las 11:00 casi no vendes." + lo que se propone
+    private function mensajeDemanda(Collection $curva, string $cola): string
+    {
+        $hora = fn (string $h) => ((int) substr($h, 0, 2)).':'.substr($h, 3, 2);
+        $unir = function (Collection $horas) use ($hora): string {
+            $horas = $horas->map($hora)->values();
+
+            return $horas->count() > 1 ? $horas->slice(0, -1)->implode(', ').' y '.$horas->last() : (string) $horas->first();
+        };
+
+        $picos = $curva->where('pico', true)->sortByDesc('demanda_real')->take(3)->pluck('hora_inicio')->sort();
+        $valles = $curva->where('valle', true)->sortBy('demanda_real')->take(2)->pluck('hora_inicio')->sort();
+
+        $partes = [];
+        if ($picos->isNotEmpty()) {
+            $partes[] = ($picos->count() > 1 ? 'Tus horas pico son ' : 'Tu hora pico es ').$unir($picos).'.';
+        }
+        if ($valles->isNotEmpty()) {
+            $partes[] = 'A las '.$unir($valles).' casi no vendes.';
+        }
+        $partes[] = $cola;
+
+        return implode(' ', $partes);
     }
 }
